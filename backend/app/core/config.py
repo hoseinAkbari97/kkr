@@ -3,6 +3,7 @@
 from functools import lru_cache
 from pathlib import Path
 
+from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
@@ -45,10 +46,22 @@ class Settings(BaseSettings):
 
     # Security
     secret_key: str = "change-me-in-production"
-    bale_token_encryption_key: str = ""
+    # Fernet key used to encrypt per-tenant Bale bot tokens at rest. The old
+    # BALE_TOKEN_ENCRYPTION_KEY name is still accepted for existing .env files.
+    token_encryption_key: str = Field(
+        default="",
+        validation_alias=AliasChoices("TOKEN_ENCRYPTION_KEY", "BALE_TOKEN_ENCRYPTION_KEY"),
+    )
+    jwt_secret_key: str = "dev-insecure-change-me"
+    jwt_algorithm: str = "HS256"
+    jwt_expire_minutes: int = 1440
 
     # Bale Messenger
     bale_api_base_url: str = "https://tapi.bale.ai"
+    mini_app_base_url: str = "https://app.example.com"
+    init_data_max_age_seconds: int = 300
+    # Deprecated: webhook secrets are now stored per tenant
+    # (tenants.bale_webhook_secret). Kept so older .env files still load.
     bale_webhook_secret: str = ""
 
     @property
