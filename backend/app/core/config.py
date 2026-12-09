@@ -64,6 +64,8 @@ class Settings(BaseSettings):
     bale_api_base_url: str = "https://tapi.bale.ai"
     mini_app_base_url: str = "https://app.example.com"
     init_data_max_age_seconds: int = 300
+    # CORS
+    cors_origins: list[str] = ["http://localhost:5173"]
     # Deprecated: webhook secrets are now stored per tenant
     # (tenants.bale_webhook_secret). Kept so older .env files still load.
     bale_webhook_secret: str = ""
