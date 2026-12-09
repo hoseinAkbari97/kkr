@@ -4,10 +4,11 @@ Multi-tenant educational platform for Konkoor (Iranian university entrance exam)
 preparation: curriculum-aligned drills, a "Mistake Vault" of wrong answers, and
 spaced-repetition review, delivered primarily through the Bale messenger.
 
-> **Status: Phase 1 complete.** This repository currently contains the monorepo
-> scaffold, local infrastructure, the full database schema, seed data and
-> verification tests. There is no business API, no Bale webhook handler and no
-> frontend UI yet — `/health` is the only endpoint.
+> **Status: Phase 2 complete.** The repository contains the monorepo scaffold,
+> local infrastructure, the full database schema, tenant-scoped Bale bot
+> credentials, the Bale Bot API client, the multi-tenant webhook endpoint and
+> Mini App login with JWT access tokens. Drill and Mistake Vault business logic
+> and the frontend UI are still out of scope.
 
 ---
 
@@ -21,6 +22,7 @@ spaced-repetition review, delivered primarily through the Bale messenger.
 | Cache / queue broker | Redis 7 (`arq` worker URL reserved) |
 | Object storage | S3-compatible (MinIO/Silo) via `boto3` |
 | Config | `pydantic-settings` (`.env`) |
+| Security | `cryptography` (Fernet) + `PyJWT` (HS256 access tokens) |
 | Tests | pytest + pytest-asyncio |
 | Packaging | `uv` + `pyproject.toml` (hatchling) |
 
@@ -33,13 +35,22 @@ spaced-repetition review, delivered primarily through the Bale messenger.
 ├── .env.example                # Environment template (copy to .env)
 ├── backend/
 │   ├── app/
-│   │   ├── main.py             # FastAPI app + /health
+│   │   ├── main.py             # FastAPI app, router mounting, /health
+│   │   ├── api/
+│   │   │   ├── deps.py         # Bearer auth + require_role dependencies
+│   │   │   ├── auth.py         # Mini App login and /me
+│   │   │   └── webhooks.py     # Per-tenant Bale webhook
 │   │   ├── core/
 │   │   │   ├── config.py       # pydantic-settings Settings
-│   │   │   └── database.py     # engine, session factory, Base, get_db
-│   │   └── models/             # SQLAlchemy 2.0 models (7 tables)
+│   │   │   ├── database.py     # engine, session factory, Base, get_db
+│   │   │   └── security.py     # Fernet, JWT, initData verification
+│   │   ├── models/             # SQLAlchemy 2.0 models (7 tables)
+│   │   └── services/
+│   │       └── bale_client.py  # Async Bale Bot API client
 │   ├── alembic/                # Async migration environment
-│   ├── scripts/seed.py         # Idempotent tenant + curriculum seed
+│   ├── scripts/
+│   │   ├── seed.py             # Idempotent tenant + curriculum seed
+│   │   └── configure_tenant_bot.py  # Set a tenant's bot credentials
 │   ├── tests/                  # Schema + health integration tests
 │   ├── pyproject.toml
 │   └── uv.lock
@@ -77,7 +88,12 @@ alembic upgrade head
 # 5. Seed data (idempotent — safe to repeat)
 python scripts/seed.py
 
-# 6. Run
+# 6. (optional) give the default tenant a Bale bot so Mini App login works
+python scripts/configure_tenant_bot.py --tenant-slug default \
+    --bot-token "123456:AA..." --bot-username konkoor_bot \
+    --webhook-secret "$(openssl rand -hex 24)"
+
+# 7. Run
 uvicorn app.main:app --reload --port 8000
 ```
 
@@ -89,7 +105,31 @@ curl -fsS http://localhost:8000/health
 #  "checks":{"database":"ok","redis":"ok"}}
 ```
 
-Interactive API docs: <http://localhost:8000/docs> (Phase 1 exposes only `/health`).
+Interactive API docs: <http://localhost:8000/docs>.
+
+## Authentication
+
+Bale Mini App users authenticate in three steps:
+
+1. The Mini App sends the raw `initData` string it received from Bale to
+   `POST /api/v1/auth/bale-miniapp` together with the tenant slug.
+2. The backend decrypts that tenant's bot token, verifies the HMAC-SHA256
+   signature over the sorted `initData` fields, and rejects stale data
+   (`auth_date` older than `INIT_DATA_MAX_AGE_SECONDS`, 30 s future skew).
+3. On success it upserts the user for `(tenant_id, bale_user_id)` and returns a
+   JWT plus the user profile. `GET /api/v1/auth/me` accepts that token as
+   `Authorization: Bearer <token>`.
+
+Webhooks are registered per tenant at `/webhooks/bale/{tenant_id}`. When
+`tenants.bale_webhook_secret` is set, Bale must send it back in
+`X-Bale-Bot-Api-Secret-Token` (or `?secret=`); mismatches get 403. A `/start`
+message creates the tenant-local user and replies with an inline button that
+opens the Mini App. Everything else is acknowledged with `{"ok": true}` so Bale
+stops retrying.
+
+Bot tokens are **never stored in plaintext**: they are encrypted with
+`TOKEN_ENCRYPTION_KEY` before being written to `tenants.bale_bot_token_encrypted`.
+Use `backend/scripts/configure_tenant_bot.py` to set them.
 
 ## Common commands
 
@@ -106,6 +146,7 @@ All backend commands are run from `backend/` with the virtualenv active (or via
 | Verify models match DB | `cd backend && alembic check` |
 | Roll back everything | `cd backend && alembic downgrade base` |
 | Seed reference data | `make seed` |
+| Configure a tenant's bot | `cd backend && python scripts/configure_tenant_bot.py --tenant-slug default --bot-token ...` |
 | Run tests | `make test` |
 | Run dev server | `make dev` |
 | Health check | `make health` |
@@ -125,10 +166,15 @@ is the source of truth for names. Settings are loaded by
 | `S3_ENDPOINT_URL` | S3 API used by the backend | `http://localhost:9000` |
 | `S3_PUBLIC_ENDPOINT_URL` | base URL used for browser-facing media links | `http://localhost:9000` |
 | `S3_BUCKET` | media bucket, created by `minio-init` | `konkoor-media` |
-| `BALE_TOKEN_ENCRYPTION_KEY` | Fernet key to encrypt per-tenant bot tokens at rest | *(empty)* |
-| `BALE_WEBHOOK_SECRET` | verification secret for Bale webhooks (Phase 2) | *(empty)* |
+| `TOKEN_ENCRYPTION_KEY` | Fernet key used to encrypt per-tenant bot tokens at rest | *(empty — required for bot features)* |
+| `JWT_SECRET_KEY` | HMAC secret for Mini App access tokens | `dev-insecure-change-me` |
+| `JWT_ALGORITHM` | JWT signing algorithm | `HS256` |
+| `JWT_EXPIRE_MINUTES` | Access-token lifetime in minutes | `1440` |
+| `BALE_API_BASE_URL` | Bale Bot API base | `https://tapi.bale.ai` |
+| `MINI_APP_BASE_URL` | Public Mini App URL used in the `/start` button | `https://app.example.com` |
+| `INIT_DATA_MAX_AGE_SECONDS` | Maximum accepted age of Bale `initData` | `300` |
 
-**Never commit `.env`.** Generate a production `BALE_TOKEN_ENCRYPTION_KEY` with:
+**Never commit `.env`.** Generate a production `TOKEN_ENCRYPTION_KEY` with:
 
 ```bash
 python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
@@ -141,8 +187,8 @@ enforced by a `tenant_id` foreign key on every tenant-owned row.
 
 | Table | Purpose |
 | --- | --- |
-| `tenants` | Workspace/organization. The seeded `default` tenant is the B2C entry point (`is_default_b2c = true`). |
-| `users` | Students, teachers and admins. A Bale account is unique **per tenant** only when `bale_user_id` is set. |
+| `tenants` | Workspace/organization. Holds the encrypted Bale bot token, bot username and webhook secret. The seeded `default` tenant is the B2C entry point (`is_default_b2c = true`). |
+| `users` | Students, teachers and admins, created on first Mini App login or first `/start`. A Bale account is unique **per tenant** only when `bale_user_id` is set. |
 | `curriculum_nodes` | Shared, self-referencing curriculum tree: major → grade → subject → chapter → subtopic. |
 | `drills` | Teacher-authored question sets attached to a curriculum node. |
 | `drill_items` | Individual questions. `prompt_json` / `solution_json` hold structured JSONB (text, LaTeX, options, image keys). |
@@ -168,9 +214,12 @@ cd backend
 pytest            # requires the compose stack to be running and migrated
 ```
 
-Coverage: table/enum existence, tenant isolation of Bale IDs, curriculum tree and
-cascades, drill item cascade, SM-2 defaults, review cascade, quality-rating range,
-lowercase enum storage, and `/health` returning 200 with both datastores.
+Coverage (30 tests): table/enum existence, tenant isolation of Bale IDs,
+curriculum tree and cascades, drill item cascade, SM-2 defaults, review cascade,
+quality-rating range, lowercase enum storage, `/health`; plus Phase 2’s Fernet
+round-trip, `initData` signature/expiry/duplicate/oversize rejection, Mini App
+login (create + reuse + `/me`) and webhook secret enforcement with a mocked
+`BaleClient`.
 
 Tests use a per-test transaction with savepoint rollback, so they leave no rows
 behind — but the schema must already exist (`alembic upgrade head`).
@@ -185,6 +234,9 @@ behind — but the schema must already exist (`alembic upgrade head`).
 | `ModuleNotFoundError: No module named 'app'` | Run from `backend/`; pytest already sets `pythonpath = ["."]`, so this only happens when invoking Python from elsewhere. |
 | `/health` returns 503 | Postgres or Redis is down/unreachable — the response body names the failing check. |
 | Migrations pick up no changes | Import the model in `app/models/__init__.py` so `Base.metadata` sees it. |
+| Mini App login returns 401 | `initData` is stale (default 5 min), signed for a different bot token, or the server clock differs by more than 30 s. |
+| Mini App login returns 400 | The tenant has no bot token, or `TOKEN_ENCRYPTION_KEY` changed and the stored ciphertext can no longer be decrypted — re-run `configure_tenant_bot.py`. |
+| Webhook returns 403 | Bale did not send the tenant's `X-Bale-Bot-Api-Secret-Token`; re-register the webhook with the current secret. |
 
 ## Documentation
 
@@ -197,5 +249,6 @@ behind — but the schema must already exist (`alembic upgrade head`).
 ## Roadmap
 
 - **Phase 1 — done:** monorepo, infrastructure, schema, migrations, seed, health checks.
-- **Phase 2+ — not yet specified:** business API and Bale webhooks/bot flows.
+- **Phase 2 — done:** encrypted bot tokens, Bale API client, multi-tenant webhook ingestion, Mini App `initData` authentication and JWT dependencies.
+- **Phase 3+ — not yet specified:** drill and Mistake Vault business logic, SRS review flow.
 - **Phase 4 — not yet started:** web frontend in `frontend/`.

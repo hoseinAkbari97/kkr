@@ -36,14 +36,19 @@ Inside the compose network the equivalents are `postgres:5432`, `redis:6379` and
 
 Started with `uvicorn app.main:app --port 8000` from `backend/`.
 
-| Endpoint | Method | Purpose |
-| --- | --- | --- |
-| <http://localhost:8000/health> | `GET` | readiness: checks Postgres and Redis, `200` when both are ok, `503` otherwise |
-| <http://localhost:8000/docs> | `GET` | Swagger UI (FastAPI) |
-| <http://localhost:8000/redoc> | `GET` | ReDoc |
-| <http://localhost:8000/openapi.json> | `GET` | OpenAPI 3 schema |
+| Endpoint | Method | Auth | Purpose |
+| --- | --- | --- | --- |
+| <http://localhost:8000/health> | `GET` | none | readiness: checks Postgres and Redis, `200` when both are ok, `503` otherwise |
+| <http://localhost:8000/api/v1/auth/bale-miniapp> | `POST` | none (verified `initData`) | exchange Bale Mini App `initData` for a JWT |
+| <http://localhost:8000/api/v1/auth/me> | `GET` | Bearer JWT | current user and tenant slug |
+| <http://localhost:8000/webhooks/bale/{tenant_id}> | `POST` | tenant webhook secret | inbound Bale updates; `/start` onboarding |
+| <http://localhost:8000/docs> | `GET` | none | Swagger UI (FastAPI) |
+| <http://localhost:8000/redoc> | `GET` | none | ReDoc |
+| <http://localhost:8000/openapi.json> | `GET` | none | OpenAPI 3 schema |
 
-Phase 1 exposes no business endpoints. Add them here (and in the Swagger tags)
+Register each tenant's webhook with Bale as
+`{PUBLIC_BASE_URL}/webhooks/bale/{tenant_id}` and pass the same value as
+`tenants.bale_webhook_secret`. Add new endpoints here (and in the Swagger tags)
 as later phases land.
 
 ## Third-party services
@@ -51,7 +56,8 @@ as later phases land.
 | Service | URL | Used for |
 | --- | --- | --- |
 | Bale Bot API | `https://tapi.bale.ai` (`BALE_API_BASE_URL`) | bot messages and webhook registration — Phase 2, unused today |
-| Bale webhook (planned) | `https://<public-host>/api/v1/bale/webhook/<tenant_slug>` | inbound updates; path is a proposal, finalize in Phase 2 |
+| Bale webhook (per tenant) | `https://<public-host>/webhooks/bale/<tenant_id>` | inbound updates; secret via `X-Bale-Bot-Api-Secret-Token` |
+| Bale Mini App (planned frontend) | `https://<mini-app-host>/?tenant=<tenant_slug>` | `MINI_APP_BASE_URL`; button target in the `/start` reply |
 | PyPI | <https://pypi.org/> | Python dependencies (`uv.lock`) |
 | Docker Hub | <https://hub.docker.com/> | `postgres:16-alpine`, `redis:7-alpine`, `pgsty/silo`, `pgsty/mc` |
 | FastAPI docs | <https://fastapi.tiangolo.com/> | framework documentation |

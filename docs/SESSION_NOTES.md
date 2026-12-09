@@ -6,6 +6,75 @@ rewriting history.
 
 ---
 
+## 2026-12-09 — Phase 2: Bale gateway and Mini App authentication
+
+**Scope:** encrypted bot-token handling, Bale Bot API client, multi-tenant
+webhook ingestion, Mini App `initData` HMAC-SHA256 authentication, JWT
+dependencies, migration and tests. Still out of scope: Drill and Mistake Vault
+business logic, SRS review flow, frontend UI.
+
+### Delivered
+
+- Dependencies: `cryptography` (51.0.1) and `PyJWT` (2.15.1); backend version
+  bumped to 0.2.0.
+- Settings: `TOKEN_ENCRYPTION_KEY` (renamed from `BALE_TOKEN_ENCRYPTION_KEY`,
+  which is still accepted as a fallback), `JWT_SECRET_KEY`, `JWT_ALGORITHM`,
+  `JWT_EXPIRE_MINUTES`, `MINI_APP_BASE_URL`, `INIT_DATA_MAX_AGE_SECONDS`.
+- `tenants.bale_webhook_secret` (`varchar(128)`, nullable) and migration
+  `7dfd4f2b9fc6_add_tenant_webhook_secret.py`.
+- `app/core/security.py`: Fernet encrypt/decrypt, JWT issue/decode, and a
+  strict `initData` verifier (size and field caps, duplicate-key rejection,
+  `compare_digest`, 30 s future skew, configurable max age).
+- `app/services/bale_client.py`: async `BaleClient` (`get_me`, `set_webhook`,
+  `delete_webhook`, `send_message`) with `BaleAPIError`.
+- `app/api/deps.py`: `get_current_user` (re-reads the user and checks tenant
+  activity) and `require_role` factory.
+- Endpoints: `POST /api/v1/auth/bale-miniapp`, `GET /api/v1/auth/me`,
+  `POST /webhooks/bale/{tenant_id}`; routers mounted in `app/main.py`.
+- `scripts/configure_tenant_bot.py` to set a tenant's encrypted token, bot
+  username and webhook secret.
+- `tests/test_phase2_auth_and_bale.py` (19 tests).
+
+### Decisions and deviations
+
+| Decision | Reason |
+| --- | --- |
+| Kept `BALE_TOKEN_ENCRYPTION_KEY` as an accepted alias | Existing local `.env` and earlier docs used that name; the new canonical name is `TOKEN_ENCRYPTION_KEY` per spec. |
+| JWT payload uses `sub` / `tenant_id` / `role`, `exp` and `iat` required | PyJWT can enforce required claims at decode time instead of hand-checking. |
+| `get_current_user` re-queries the user joined with the tenant | A valid signature is not enough: deleted users and deactivated tenants must lose access immediately. |
+| Webhook looks up tenants with `db.get`, secret check uses `compare_digest` | Constant-time comparison for the shared secret; no secret means unsigned updates are accepted for local dev only. |
+| Bot-token decryption failures on webhooks are logged, not raised | Bale would otherwise retry an update the tenant can never process. |
+| `/start` reuses the same upsert helper as Mini App login | One invariant — one user per `(tenant_id, bale_user_id)` — instead of two implementations. |
+| Tests override `get_db` with the savepoint session | Keeps endpoint tests isolated and rollback-safe, matching Phase 1's fixture. |
+
+### Verification evidence
+
+| Check | Command | Result |
+| --- | --- | --- |
+| Migration applies | `alembic upgrade head` | `dfd7313897b1 -> 7dfd4f2b9fc6` |
+| No schema drift | `alembic check` | "No new upgrade operations detected." |
+| Full suite | `pytest` | 30 passed (11 Phase 1 + 19 Phase 2) |
+| Script end-to-end | `configure_tenant_bot.py` on the `default` tenant | token encrypted, decrypts to the input, then reverted |
+| Live server | `uvicorn` on :8010 + `/openapi.json` | version 0.2.0, all four routes present, `/health` 200 |
+| Webhook unknown tenant | `POST /webhooks/bale/<random uuid>` | 404 |
+
+### Known limitations
+
+- Webhook updates are not deduplicated by `update_id`; Bale retries are
+  idempotent only through the user upsert.
+- No rate limiting on login or webhook endpoints.
+- No background worker yet: `BaleClient` calls happen inline in the request.
+- `require_role` is implemented and ready but no route uses it until Phase 3.
+
+### Next steps
+
+1. Add webhook update deduplication (short-lived Redis keys on `update_id`).
+2. Build the SRS/drill API on top of `get_current_user` and `require_role`.
+3. Add a `setWebhook` management endpoint/CLI so operators do not call Bale by
+   hand.
+
+---
+
 ## 2026-12-09 — Phase 1: scaffold, infrastructure, schema
 
 **Scope (as specified):** monorepo scaffold, docker-compose infrastructure,

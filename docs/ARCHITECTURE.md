@@ -1,19 +1,26 @@
 # Architecture
 
-Phase 1 establishes the foundations only: configuration, an async database
-layer, the complete schema, reference data and health reporting. Business logic
-arrives in later phases.
+Phases 1–2 establish the foundations and the Bale gateway: configuration, an
+async database layer, the complete schema, reference data, health reporting,
+encrypted per-tenant bot credentials, webhook ingestion and Mini App
+authentication. Drill and Mistake Vault business logic arrives later.
 
 ## Layering
 
 ```text
-app/main.py            ASGI app, lifespan (Redis client), /health
-app/core/config.py     pydantic-settings Settings (single source of config)
-app/core/database.py   async engine, AsyncSessionLocal, get_db dependency, Base
-app/models/*           SQLAlchemy 2.0 declarative models (typed Mapped[...])
-alembic/               async migration environment
-scripts/seed.py        idempotent reference data
-tests/                 integration tests against the docker compose stack
+app/main.py             ASGI app, lifespan (Redis client), routers, /health
+app/api/deps.py         bearer authentication, role guards
+app/api/auth.py         Mini App login, /me
+app/api/webhooks.py     per-tenant Bale webhook
+app/core/config.py      pydantic-settings Settings (single source of config)
+app/core/database.py    async engine, AsyncSessionLocal, get_db dependency, Base
+app/core/security.py    Fernet, JWT helpers, initData verification
+app/models/*            SQLAlchemy 2.0 declarative models (typed Mapped[...])
+app/services/*          outbound clients (Bale Bot API)
+alembic/                async migration environment
+scripts/seed.py         idempotent reference data
+scripts/configure_tenant_bot.py  bot credentials CLI
+tests/                  integration tests against the docker compose stack
 ```
 
 Rules of thumb:
@@ -36,6 +43,8 @@ Rules of thumb:
 | Constraint names | Deterministic, from `NAMING_CONVENTION` in `database.py` |
 | Cascade | Declared on FKs (`ondelete`) and mirrored in ORM relationships |
 | Tenancy | `tenant_id` FK on every tenant-owned table; queries must filter by it |
+| Auth | JWT carries `sub`, `tenant_id`, `role`; rows are re-read on every request |
+| Secrets | Bot tokens encrypted with Fernet at rest; never logged or returned |
 | Async | `asyncpg` + `AsyncSession`; no sync sessions anywhere |
 
 Because enums are stored as lowercase values, always compare against
@@ -74,8 +83,9 @@ carries `tenant_id`.
 | `slug` | `varchar(64)` | unique, indexed — stable identifier used in URLs/config |
 | `name` | `varchar(255)` | display name |
 | `is_default_b2c` | `bool` | default `false`; exactly the B2C entry tenant sets `true` |
-| `bale_bot_token_encrypted` | `varchar(1024)` NULL | encrypted at rest with `BALE_TOKEN_ENCRYPTION_KEY` |
+| `bale_bot_token_encrypted` | `varchar(1024)` NULL | Fernet ciphertext, keyed by `TOKEN_ENCRYPTION_KEY` |
 | `bale_bot_username` | `varchar(64)` NULL | bot handle for deep links |
+| `bale_webhook_secret` | `varchar(128)` NULL | expected `X-Bale-Bot-Api-Secret-Token`; NULL accepts unsigned updates (dev only) |
 | `is_active` | `bool` | default `true`; soft-disable a tenant |
 | `created_at` | `timestamptz` | |
 
@@ -184,6 +194,47 @@ updating history.
 3. `/health` issues `SELECT 1` and `PING`. The endpoint owns its session so it
    reports the truth even when the DB dependency itself would fail; it returns
    `200` when both checks pass and `503` with per-check errors otherwise.
+
+## Authentication and Bale integration
+
+Two independent flows share the same per-tenant bot token.
+
+**Mini App login** (`POST /api/v1/auth/bale-miniapp`)
+
+1. Resolve the active tenant by slug; reject if it has no encrypted bot token.
+2. Decrypt the token and verify `initData`:
+   - input capped at 16 KiB and 64 fields, strict query-string parsing, duplicate
+     keys rejected;
+   - `data_check_string` = all fields except `hash`, sorted by key, `key=value`
+     joined with `\n`, using decoded values exactly as received;
+   - key = `HMAC-SHA256(b"WebAppData", bot_token)`, signature =
+     `HMAC-SHA256(key, data_check_string)`, compared with `compare_digest`;
+   - `auth_date` must be within `INIT_DATA_MAX_AGE_SECONDS` with 30 s allowed
+     clock skew into the future.
+3. Upsert `users` on `(tenant_id, bale_user_id)`, refresh `full_name` from the
+   Bale profile, and issue an HS256 JWT (`sub`, `tenant_id`, `role`, `iat`,
+   `exp`).
+
+`GET /api/v1/auth/me` uses `get_current_user`: it decodes the JWT, re-reads the
+user with `(id, tenant_id)`, and checks `tenants.is_active`. Deactivating a
+tenant or deleting a user invalidates existing tokens immediately. `require_role`
+builds on that dependency and returns 403 for roles outside its allow-list.
+
+**Webhook ingestion** (`POST /webhooks/bale/{tenant_id}`)
+
+1. Resolve the active tenant; 404 otherwise.
+2. If `bale_webhook_secret` is set, compare it with
+   `X-Bale-Bot-Api-Secret-Token` (or `?secret=`) using `compare_digest`; 403 on
+   mismatch.
+3. Parse the update. `/start` upserts the sender and replies through
+   `BaleClient.send_message` with an inline `web_app` button pointing at
+   `MINI_APP_BASE_URL/?tenant=<slug>`.
+4. Return `{"ok": true}` for every handled or ignored update so Bale stops
+   retrying. Delivery failures are logged but still acknowledged.
+
+The `BaleClient` posts to `{BALE_API_BASE_URL}/bot{token}/{method}` and raises
+`BaleAPIError` for non-2xx or `ok: false` responses. Tokens live only in the
+URL built at call time, never in logs.
 
 ## Migrations
 
