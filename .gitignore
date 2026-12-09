@@ -1,0 +1,27 @@
+# Environment
+.env
+.env.local
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Node / frontend (Phase 4)
+node_modules/
+dist/
+.next/
+.turbo/
+
+# Local infra data
+.docker/
+*.log

@@ -1,0 +1,1 @@
+"""Konkoor backend application package."""

@@ -1,0 +1,68 @@
+"""Minimal FastAPI entrypoint: Phase 1 only exposes infrastructure health."""
+
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
+from redis.asyncio import Redis
+from sqlalchemy import text
+
+from app.core.config import settings
+from app.core.database import AsyncSessionLocal, engine
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    app.state.redis = Redis.from_url(
+        settings.redis_url,
+        decode_responses=True,
+        socket_connect_timeout=3,
+        socket_timeout=3,
+    )
+    try:
+        yield
+    finally:
+        await app.state.redis.aclose()
+        await engine.dispose()
+
+
+app = FastAPI(
+    title=f"{settings.app_name} API",
+    version="0.1.0",
+    lifespan=lifespan,
+)
+
+
+@app.get("/health", tags=["infrastructure"])
+async def health(request: Request) -> JSONResponse:
+    """Report readiness of the datastores this service depends on."""
+    checks: dict[str, str] = {}
+    errors: dict[str, str] = {}
+
+    try:
+        async with AsyncSessionLocal() as session:
+            await session.execute(text("SELECT 1"))
+        checks["database"] = "ok"
+    except Exception as exc:  # pragma: no cover - depends on live infra
+        checks["database"] = "error"
+        errors["database"] = str(exc)
+
+    try:
+        if await request.app.state.redis.ping():
+            checks["redis"] = "ok"
+        else:  # pragma: no cover - redis always answers PONG or raises
+            checks["redis"] = "error"
+    except Exception as exc:  # pragma: no cover - depends on live infra
+        checks["redis"] = "error"
+        errors["redis"] = str(exc)
+
+    healthy = all(value == "ok" for value in checks.values())
+    payload: dict = {
+        "status": "ok" if healthy else "degraded",
+        "service": settings.app_name,
+        "environment": settings.environment,
+        "checks": checks,
+    }
+    if errors:
+        payload["errors"] = errors
+    return JSONResponse(payload, status_code=200 if healthy else 503)
