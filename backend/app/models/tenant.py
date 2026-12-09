@@ -24,6 +24,9 @@ class Tenant(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     )
     bale_bot_token_encrypted: Mapped[str | None] = mapped_column(String(1024), nullable=True)
     bale_bot_username: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # Shared secret Bale echoes back in X-Bale-Bot-Api-Secret-Token. NULL means
+    # the webhook accepts unsigned updates (local development only).
+    bale_webhook_secret: Mapped[str | None] = mapped_column(String(128), nullable=True)
     is_active: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=True, server_default=true()
     )
