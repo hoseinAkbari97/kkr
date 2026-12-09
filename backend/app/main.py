@@ -7,6 +7,8 @@ from fastapi.responses import JSONResponse
 from redis.asyncio import Redis
 from sqlalchemy import text
 
+from app.api.auth import router as auth_router
+from app.api.webhooks import router as webhooks_router
 from app.core.config import settings
 from app.core.database import AsyncSessionLocal, engine
 
@@ -28,9 +30,12 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title=f"{settings.app_name} API",
-    version="0.1.0",
+    version="0.2.0",
     lifespan=lifespan,
 )
+
+app.include_router(auth_router)
+app.include_router(webhooks_router)
 
 
 @app.get("/health", tags=["infrastructure"])
