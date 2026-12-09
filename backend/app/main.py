@@ -1,4 +1,4 @@
-"""Minimal FastAPI entrypoint: Phase 1 only exposes infrastructure health."""
+"""FastAPI entrypoint: health, authentication, learning engines."""
 
 from contextlib import asynccontextmanager
 
@@ -8,6 +8,10 @@ from redis.asyncio import Redis
 from sqlalchemy import text
 
 from app.api.auth import router as auth_router
+from app.api.curriculum import router as curriculum_router
+from app.api.drills import router as drills_router
+from app.api.media import router as media_router
+from app.api.mistakes import router as mistakes_router
 from app.api.webhooks import router as webhooks_router
 from app.core.config import settings
 from app.core.database import AsyncSessionLocal, engine
@@ -30,11 +34,15 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title=f"{settings.app_name} API",
-    version="0.2.0",
+    version="0.3.0",
     lifespan=lifespan,
 )
 
 app.include_router(auth_router)
+app.include_router(curriculum_router)
+app.include_router(media_router)
+app.include_router(mistakes_router)
+app.include_router(drills_router)
 app.include_router(webhooks_router)
 
 

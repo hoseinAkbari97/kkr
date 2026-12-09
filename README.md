@@ -4,11 +4,12 @@ Multi-tenant educational platform for Konkoor (Iranian university entrance exam)
 preparation: curriculum-aligned drills, a "Mistake Vault" of wrong answers, and
 spaced-repetition review, delivered primarily through the Bale messenger.
 
-> **Status: Phase 2 complete.** The repository contains the monorepo scaffold,
-> local infrastructure, the full database schema, tenant-scoped Bale bot
-> credentials, the Bale Bot API client, the multi-tenant webhook endpoint and
-> Mini App login with JWT access tokens. Drill and Mistake Vault business logic
-> and the frontend UI are still out of scope.
+> **Status: Phase 3 complete.** The repository contains the monorepo scaffold,
+> local infrastructure, the full database schema, the Bale gateway
+> (credentials, webhook, Mini App login), and the learning engines: a
+> deterministic SM-2 scheduler, the Mistake Vault with review logging, S3
+> pre-signed uploads, and active-recall drills with answer grading and
+> auto-capture. Background ARQ jobs and the frontend UI are still out of scope.
 
 ---
 
@@ -39,6 +40,10 @@ spaced-repetition review, delivered primarily through the Bale messenger.
 │   │   ├── api/
 │   │   │   ├── deps.py         # Bearer auth + require_role dependencies
 │   │   │   ├── auth.py         # Mini App login and /me
+│   │   │   ├── curriculum.py   # Curriculum nodes and nested tree
+│   │   │   ├── drills.py       # Drill authoring, submission, auto-capture
+│   │   │   ├── media.py        # S3 pre-signed upload URLs
+│   │   │   ├── mistakes.py     # Mistake Vault, due queue, SM-2 reviews
 │   │   │   └── webhooks.py     # Per-tenant Bale webhook
 │   │   ├── core/
 │   │   │   ├── config.py       # pydantic-settings Settings
@@ -46,7 +51,9 @@ spaced-repetition review, delivered primarily through the Bale messenger.
 │   │   │   └── security.py     # Fernet, JWT, initData verification
 │   │   ├── models/             # SQLAlchemy 2.0 models (7 tables)
 │   │   └── services/
-│   │       └── bale_client.py  # Async Bale Bot API client
+│   │       ├── bale_client.py  # Async Bale Bot API client
+│   │       ├── srs.py          # Pure SM-2 scheduler
+│   │       └── storage.py      # S3 pre-signed upload/download URLs
 │   ├── alembic/                # Async migration environment
 │   ├── scripts/
 │   │   ├── seed.py             # Idempotent tenant + curriculum seed
@@ -131,6 +138,30 @@ Bot tokens are **never stored in plaintext**: they are encrypted with
 `TOKEN_ENCRYPTION_KEY` before being written to `tenants.bale_bot_token_encrypted`.
 Use `backend/scripts/configure_tenant_bot.py` to set them.
 
+## Learning engines
+
+- **Drills** (`/api/v1/drills`): teachers and admins author drills, publish
+  them, and append items. Students only see published drills in their tenant,
+  and the student detail response **never includes `solution_json`**. Submitting
+  an answer grades it server-side for `mcq`, `true_false_trap`, `fill_blank`
+  (Persian/Arabic character folding) and `diagram_label`.
+- **Mistake Vault** (`/api/v1/mistakes`): manual photo cards, a due queue
+  (`next_review_at IS NULL OR <= now`, nulls first) and SM-2 reviews that write
+  an immutable `review_logs` row in the same transaction. Every query is scoped
+  to the caller's tenant **and** student ID.
+- **Auto-capture**: a wrong drill answer creates one `drill_auto` card per drill
+  item; a later wrong answer resets its repetition state so it becomes due
+  immediately instead of duplicating the card.
+- **Media** (`/api/v1/media/presign-upload`): returns a 5-minute PUT URL and a
+  tenant-scoped object key (`tenants/{tenant}/users/{user}/mistakes/...` for
+  photos, `tenants/{tenant}/drills/...` for assets). Drill assets require a
+  teacher/admin role. Stored keys are validated against the caller's prefix.
+- **Curriculum** (`/api/v1/curriculum/nodes` and `/tree`): read-only access to
+  the shared syllabus.
+
+See [`docs/URL_CATALOGUE.md`](docs/URL_CATALOGUE.md) for every path and
+[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the scheduling rules.
+
 ## Common commands
 
 All backend commands are run from `backend/` with the virtualenv active (or via
@@ -165,7 +196,7 @@ is the source of truth for names. Settings are loaded by
 | `ARQ_REDIS_URL` | background worker queue DB (Phase 2+) | `redis://localhost:6379/1` |
 | `S3_ENDPOINT_URL` | S3 API used by the backend | `http://localhost:9000` |
 | `S3_PUBLIC_ENDPOINT_URL` | base URL used for browser-facing media links | `http://localhost:9000` |
-| `S3_BUCKET` | media bucket, created by `minio-init` | `konkoor-media` |
+| `S3_BUCKET_NAME` | media bucket, created by `minio-init` (`S3_BUCKET` still accepted) | `konkoor-media` |
 | `TOKEN_ENCRYPTION_KEY` | Fernet key used to encrypt per-tenant bot tokens at rest | *(empty — required for bot features)* |
 | `JWT_SECRET_KEY` | HMAC secret for Mini App access tokens | `dev-insecure-change-me` |
 | `JWT_ALGORITHM` | JWT signing algorithm | `HS256` |
@@ -214,12 +245,11 @@ cd backend
 pytest            # requires the compose stack to be running and migrated
 ```
 
-Coverage (30 tests): table/enum existence, tenant isolation of Bale IDs,
-curriculum tree and cascades, drill item cascade, SM-2 defaults, review cascade,
-quality-rating range, lowercase enum storage, `/health`; plus Phase 2’s Fernet
-round-trip, `initData` signature/expiry/duplicate/oversize rejection, Mini App
-login (create + reuse + `/me`) and webhook secret enforcement with a mocked
-`BaleClient`.
+Coverage (52 tests): schema constraints and cascades, `/health`, the Bale
+gateway (Fernet, `initData`, Mini App login, webhook secrets), the SM-2 engine
+(ratings 0–5, ease floor, interval progression, lapse reset), a live S3
+pre-signed upload/download round-trip, tenant/role isolation, solution leakage,
+answer grading, Mistake Vault due queue/review logs and auto-capture/reset.
 
 Tests use a per-test transaction with savepoint rollback, so they leave no rows
 behind — but the schema must already exist (`alembic upgrade head`).
@@ -237,6 +267,8 @@ behind — but the schema must already exist (`alembic upgrade head`).
 | Mini App login returns 401 | `initData` is stale (default 5 min), signed for a different bot token, or the server clock differs by more than 30 s. |
 | Mini App login returns 400 | The tenant has no bot token, or `TOKEN_ENCRYPTION_KEY` changed and the stored ciphertext can no longer be decrypted — re-run `configure_tenant_bot.py`. |
 | Webhook returns 403 | Bale did not send the tenant's `X-Bale-Bot-Api-Secret-Token`; re-register the webhook with the current secret. |
+| Presign upload returns 503 | The S3 endpoint or credentials are wrong; verify `S3_*` settings and that `konkoor-media` exists. |
+| Upload URL returns 403 on PUT | The `Content-Type` header sent to S3 must match the one used to sign the URL. |
 
 ## Documentation
 
@@ -250,5 +282,5 @@ behind — but the schema must already exist (`alembic upgrade head`).
 
 - **Phase 1 — done:** monorepo, infrastructure, schema, migrations, seed, health checks.
 - **Phase 2 — done:** encrypted bot tokens, Bale API client, multi-tenant webhook ingestion, Mini App `initData` authentication and JWT dependencies.
-- **Phase 3+ — not yet specified:** drill and Mistake Vault business logic, SRS review flow.
-- **Phase 4 — not yet started:** web frontend in `frontend/`.
+- **Phase 3 — done:** SM-2 engine, Mistake Vault and reviews, S3 pre-signed uploads, drill authoring/submission with auto-capture.
+- **Phase 4 — not yet started:** web frontend in `frontend/`; ARQ background jobs remain out of scope.

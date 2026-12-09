@@ -41,7 +41,11 @@ class Settings(BaseSettings):
     s3_public_endpoint_url: str = "http://localhost:9000"
     s3_access_key: str = "minioadmin"
     s3_secret_key: str = "minioadmin"
-    s3_bucket: str = "konkoor-media"
+    # S3_BUCKET is the Phase 1 name and is still accepted.
+    s3_bucket_name: str = Field(
+        default="konkoor-media",
+        validation_alias=AliasChoices("S3_BUCKET_NAME", "S3_BUCKET"),
+    )
     s3_region: str = "us-east-1"
 
     # Security

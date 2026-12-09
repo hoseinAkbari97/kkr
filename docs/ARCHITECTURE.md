@@ -11,11 +11,17 @@ authentication. Drill and Mistake Vault business logic arrives later.
 app/main.py             ASGI app, lifespan (Redis client), routers, /health
 app/api/deps.py         bearer authentication, role guards
 app/api/auth.py         Mini App login, /me
+app/api/curriculum.py   curriculum node/tree reads
+app/api/drills.py       drill authoring, submission, auto-capture
+app/api/media.py        S3 pre-signed uploads
+app/api/mistakes.py     Mistake Vault, due queue, reviews
 app/api/webhooks.py     per-tenant Bale webhook
 app/core/config.py      pydantic-settings Settings (single source of config)
 app/core/database.py    async engine, AsyncSessionLocal, get_db dependency, Base
 app/core/security.py    Fernet, JWT helpers, initData verification
 app/models/*            SQLAlchemy 2.0 declarative models (typed Mapped[...])
+app/services/srs.py     pure SM-2 scheduler
+app/services/storage.py S3 pre-signed URLs
 app/services/*          outbound clients (Bale Bot API)
 alembic/                async migration environment
 scripts/seed.py         idempotent reference data
@@ -235,6 +241,63 @@ builds on that dependency and returns 403 for roles outside its allow-list.
 The `BaleClient` posts to `{BALE_API_BASE_URL}/bot{token}/{method}` and raises
 `BaleAPIError` for non-2xx or `ok: false` responses. Tokens live only in the
 URL built at call time, never in logs.
+
+## Learning engines
+
+### SM-2 scheduling (`app/services/srs.py`)
+
+`calculate_sm2(ease_factor, interval_days, repetitions, quality, now)` is pure
+and side-effect free, which makes it deterministic and trivially testable:
+
+| Input | Result |
+| --- | --- |
+| `quality < 3` (lapse) | `repetitions = 0`, `interval_days = 1` |
+| `quality >= 3`, `repetitions = 0` | `interval_days = 1`, `repetitions += 1` |
+| `quality >= 3`, `repetitions = 1` | `interval_days = 6`, `repetitions += 1` |
+| `quality >= 3`, `repetitions >= 2` | `interval_days = round(interval_days * ease_factor)`, `repetitions += 1` |
+
+Ease is always updated with `max(1.3, ef + (0.1 - (5-q) * (0.08 + (5-q) * 0.02)))`
+and `next_review_at = now + interval_days`. Quality outside `0..5` raises
+`ValueError`. The review endpoint applies the result and appends a
+`review_logs` row in the same transaction, so state and history cannot diverge.
+
+### Mistake Vault (`app/api/mistakes.py`)
+
+- Every query filters on `tenant_id == current_user.tenant_id` **and**
+  `student_id == current_user.id`; other users' cards return 404, not 403, so
+  their existence is not disclosed.
+- Manual cards are `manual_photo`, `next_review_at = NULL` (due immediately).
+- `GET /due` selects `next_review_at IS NULL OR next_review_at <= now`, ordered
+  `NULLS FIRST` then by timestamp, so never-reviewed cards come first.
+- `image_s3_key` must start with
+  `tenants/{tenant_id}/users/{user_id}/`; list responses add a short-lived
+  pre-signed `image_url`.
+
+### Drills and grading (`app/api/drills.py`)
+
+- Authoring (`POST`, `PATCH`, `POST /items`) requires `teacher` or `admin` and
+  is scoped to the caller's tenant.
+- Student reads only see `is_published = true` and never receive
+  `solution_json`; grading happens server-side on submit.
+- `mcq` and `true_false_trap` compare the exact solution value; `fill_blank`
+  strips whitespace and folds Arabic `ي`/`ك` to Persian `ی`/`ک` before comparing
+  against `accepted_answers`; `diagram_label` compares whole dicts.
+- A wrong answer upserts one `drill_auto` card per `(tenant, student, drill
+  item)`. Existing cards are rewound (`repetitions = 0`, `interval_days = 0`,
+  `next_review_at = NULL`) and re-tagged, never duplicated.
+
+### Media keys (`app/services/storage.py`)
+
+boto3 signs URLs locally with SigV4, so no network call happens in the request:
+
+```text
+mistake_photo  tenants/{tenant_id}/users/{user_id}/mistakes/{uuid}.{ext}
+drill_asset    tenants/{tenant_id}/drills/{uuid}.{ext}
+```
+
+Upload URLs live 300 s and pin `ContentType` in the signature (a PUT with a
+different header is rejected by S3); download URLs live 900 s. Only `image/jpeg`,
+`image/png` and `image/webp` are accepted.
 
 ## Migrations
 
