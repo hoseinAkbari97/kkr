@@ -9,6 +9,7 @@ from redis.asyncio import Redis
 from sqlalchemy import text
 
 from app.api.auth import router as auth_router
+from app.api.analytics import router as analytics_router
 from app.api.curriculum import router as curriculum_router
 from app.api.drills import router as drills_router
 from app.api.media import router as media_router
@@ -30,12 +31,16 @@ async def lifespan(app: FastAPI):
         yield
     finally:
         await app.state.redis.aclose()
+        # Tests (and reloaders) can enter the lifespan more than once; clearing
+        # the attribute prevents a closed client from being reused by a later
+        # event loop.
+        app.state.redis = None
         await engine.dispose()
 
 
 app = FastAPI(
     title=f"{settings.app_name} API",
-    version="0.3.0",
+    version="0.4.0",
     lifespan=lifespan,
 )
 
@@ -52,6 +57,7 @@ app.include_router(curriculum_router)
 app.include_router(media_router)
 app.include_router(mistakes_router)
 app.include_router(drills_router)
+app.include_router(analytics_router)
 app.include_router(webhooks_router)
 
 

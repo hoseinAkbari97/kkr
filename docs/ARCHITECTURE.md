@@ -1,10 +1,11 @@
 # Architecture
 
-Phases 1–4 establish the foundations, the Bale gateway and the student-facing
-Mini App: configuration, an async database layer, the complete schema, reference
-data, health reporting, encrypted per-tenant bot credentials, webhook ingestion,
-Mini App authentication, the learning engines and the React/Vite frontend.
-Background ARQ jobs remain out of scope.
+Phases 1–5 establish the foundations, the Bale gateway, the student-facing Mini
+App and teacher tooling: configuration, an async database layer, the complete
+schema, reference data, health reporting, encrypted per-tenant bot credentials,
+webhook ingestion with update deduplication, Mini App authentication, the
+learning engines, the React/Vite frontend, cohort-weakness analytics and a
+scheduled ARQ reminder worker. Production deployment remains out of scope.
 
 ## Layering
 
@@ -13,13 +14,16 @@ app/main.py             ASGI app, lifespan (Redis client), routers, /health
 app/api/deps.py         bearer authentication, role guards
 app/api/auth.py         Mini App login, /me
 app/api/curriculum.py   curriculum node/tree reads
-app/api/drills.py       drill authoring, submission, auto-capture
+app/api/drills.py       drill authoring, submission, auto-capture, teacher management
 app/api/media.py        S3 pre-signed uploads
 app/api/mistakes.py     Mistake Vault, due queue, reviews
-app/api/webhooks.py     per-tenant Bale webhook
+app/api/analytics.py    teacher/admin cohort-weakness aggregation
+app/api/webhooks.py     per-tenant Bale webhook with update deduplication
 app/core/config.py      pydantic-settings Settings (single source of config)
 app/core/database.py    async engine, AsyncSessionLocal, get_db dependency, Base
+app/core/redis.py       shared-or-short-lived Redis dependency
 app/core/security.py    Fernet, JWT helpers, initData verification
+app/workers/arq_worker.py  ARQ WorkerSettings + daily reminder cron
 app/models/*            SQLAlchemy 2.0 declarative models (typed Mapped[...])
 app/services/srs.py     pure SM-2 scheduler
 app/services/storage.py S3 pre-signed URLs
@@ -36,6 +40,7 @@ frontend/src/
   context/AuthContext   initData -> JWT, stored-token validation, dev fallback
   components/MathText   inline/display KaTeX inside LTR containers
   features/*            drills, review queue, Mistake Vault, home
+  features/teacher/*    role guard, drill authoring, cohort weakness
   __tests__/            Vitest + Testing Library suites
 ```
 
@@ -242,10 +247,13 @@ builds on that dependency and returns 403 for roles outside its allow-list.
 2. If `bale_webhook_secret` is set, compare it with
    `X-Bale-Bot-Api-Secret-Token` (or `?secret=`) using `compare_digest`; 403 on
    mismatch.
-3. Parse the update. `/start` upserts the sender and replies through
-   `BaleClient.send_message` with an inline `web_app` button pointing at
+3. Parse the update. If it carries an integer `update_id`, atomically claim
+   `webhook:bale:{tenant_id}:{update_id}` with Redis `SET NX EX 86400`. An
+   already-claimed id returns `{"ok": true, "duplicate": true}` immediately.
+4. `/start` upserts the sender and replies through `BaleClient.send_message`
+   with an inline `web_app` button pointing at
    `MINI_APP_BASE_URL/?tenant=<slug>`.
-4. Return `{"ok": true}` for every handled or ignored update so Bale stops
+5. Return `{"ok": true}` for every handled or ignored update so Bale stops
    retrying. Delivery failures are logged but still acknowledged.
 
 The `BaleClient` posts to `{BALE_API_BASE_URL}/bot{token}/{method}` and raises
@@ -295,6 +303,46 @@ and `next_review_at = now + interval_days`. Quality outside `0..5` raises
 - A wrong answer upserts one `drill_auto` card per `(tenant, student, drill
   item)`. Existing cards are rewound (`repetitions = 0`, `interval_days = 0`,
   `next_review_at = NULL`) and re-tagged, never duplicated.
+
+### Teacher management and cohort analytics
+
+- `GET /api/v1/drills/manage` returns every drill in the caller's tenant, drafts
+  included, joined with `COUNT(drill_items.id)` and ordered newest first.
+  Declared before `GET /drills/{drill_id}` so `/manage` is never parsed as a
+  UUID.
+- `DELETE /api/v1/drills/{drill_id}/items/{item_id}` is teacher/admin-only and
+  tenant-scoped. Attached `drill_auto` mistake cards are detached
+  (`source_drill_item_id = NULL`) rather than cascaded away.
+- `GET /api/v1/analytics/cohort-weakness` aggregates `mistake_cards` by
+  `curriculum_node_id`, joined to `curriculum_nodes.title_fa`. It counts
+  distinct affected students, due cards (`next_review_at IS NULL OR <= now`),
+  rounds `AVG(ease_factor)` to two decimals, and builds an
+  `error_tag_breakdown` map before sorting by total mistakes descending.
+- Every analytics and management query filters on the caller's `tenant_id`; the
+  role guard rejects students before any rows are read.
+- Frontend `/teacher/*` routes sit behind `RequireTeacher`, which redirects
+  students to `/drills`. The bottom navigation only adds the teacher tab for
+  `teacher`/`admin` users.
+
+### Background jobs (`app/workers/arq_worker.py`)
+
+`WorkerSettings` registers a single `send_daily_due_reminders` coroutine and a
+daily cron at 06:00 UTC. The task:
+
+1. selects active tenants with `bale_bot_token_encrypted` and decrypts each
+   token (undecryptable tenants are logged and skipped);
+2. finds students with `role = student`, a `bale_user_id`, and at least one due
+   card, grouped with `COUNT(mistake_cards.id)`;
+3. claims `reminder:sent:{tenant_id}:{user_id}:{YYYY-MM-DD}` with Redis
+   `SET NX EX 72000`, skipping already-sent students;
+4. sends the Persian due-count message with an inline `web_app` button to
+   `{MINI_APP_BASE_URL}/review?tenant={slug}`;
+5. counts `sent` / `skipped` / `failed`, logging `BaleAPIError` and HTTP errors
+   without aborting the tenant batch.
+
+The function accepts an optional `AsyncSession` and uses `ctx["redis"]` when
+present, which lets the test suite run it inside the same rolled-back
+transaction and Redis client as the API fixtures.
 
 ### Media keys (`app/services/storage.py`)
 

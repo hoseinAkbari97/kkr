@@ -8,11 +8,13 @@ from uuid import UUID
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from redis.asyncio import Redis
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.database import get_db
+from app.core.redis import get_redis
 from app.core.security import (
     SecurityConfigError,
     TokenDecryptionError,
@@ -28,6 +30,19 @@ router = APIRouter(prefix="/webhooks", tags=["webhooks"])
 
 SECRET_HEADER = "X-Bale-Bot-Api-Secret-Token"
 WELCOME_TEXT = "سلام {name}! به پلتفرم کنکور خوش آمدید. برای شروع تمرین، دکمه زیر را بزنید."
+WEBHOOK_DEDUP_TTL_SECONDS = 86_400
+
+
+async def _claim_update(redis: Redis, tenant_id: UUID, update_id: int) -> bool:
+    """Return ``True`` the first time an update is seen, ``False`` afterwards.
+
+    Bale (like Telegram) redelivers an update when a webhook is slow or returns
+    a non-2xx response. ``SET NX`` gives an atomic 24-hour idempotency window so
+    the same ``update_id`` cannot create users or send messages twice.
+    """
+    key = f"webhook:bale:{tenant_id}:{update_id}"
+    claimed = await redis.set(key, "1", nx=True, ex=WEBHOOK_DEDUP_TTL_SECONDS)
+    return bool(claimed)
 
 
 def _is_start_command(message: dict) -> bool:
@@ -117,11 +132,14 @@ async def bale_webhook(
     request: Request,
     secret: str | None = Query(default=None),
     db: AsyncSession = Depends(get_db),
+    redis: Redis = Depends(get_redis),
 ) -> dict:
     """Receive a Bale update for one tenant.
 
     Returns ``{"ok": true}`` for every update that is handled or intentionally
-    ignored, so Bale does not redeliver it.
+    ignored, so Bale does not redeliver it. A repeated ``update_id`` is
+    acknowledged with ``{"ok": true, "duplicate": true}`` and is not
+    re-processed.
     """
     tenant = await db.get(Tenant, tenant_id)
     if tenant is None or not tenant.is_active:
@@ -152,6 +170,17 @@ async def bale_webhook(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Body must be a JSON object",
         )
+
+    update_id = update.get("update_id")
+    # ``bool`` is a subclass of ``int``; only real integer ids are deduplicated.
+    if isinstance(update_id, int) and not isinstance(update_id, bool):
+        if not await _claim_update(redis, tenant.id, update_id):
+            logger.info(
+                "ignoring duplicate Bale update %s for tenant %s",
+                update_id,
+                tenant.slug,
+            )
+            return {"ok": True, "duplicate": True}
 
     message = update.get("message")
     if not isinstance(message, dict) or not _is_start_command(message):

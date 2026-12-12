@@ -8,7 +8,7 @@ BIN  := $(CURDIR)/$(VENV)/bin
 PORT ?= 8000
 
 .DEFAULT_GOAL := help
-.PHONY: help env up down restart logs ps migrate downgrade revision check seed test dev health install clean frontend-install frontend-dev frontend-test frontend-build
+.PHONY: help env up down restart logs ps migrate downgrade revision check seed test dev worker health install clean frontend-install frontend-dev frontend-test frontend-build
 
 help: ## Show this help
 	@grep -hE '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) \
@@ -56,6 +56,9 @@ test: ## Run the test suite (stack must be up and migrated)
 
 dev: ## Run the API with autoreload on PORT (default 8000)
 	cd backend && $(BIN)/uvicorn app.main:app --reload --port $(PORT)
+
+worker: ## Run the ARQ worker (daily Bale review reminders)
+	cd backend && $(BIN)/arq app.workers.arq_worker.WorkerSettings
 
 health: ## Check the running API
 	@curl -fsS "http://localhost:$(PORT)/health" || \

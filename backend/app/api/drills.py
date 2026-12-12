@@ -11,9 +11,9 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Response, status
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import select
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user, require_role
@@ -54,6 +54,12 @@ class DrillOut(BaseModel):
     title: str
     is_published: bool
     created_at: datetime
+
+
+class ManagedDrillOut(DrillOut):
+    """Teacher-facing drill summary: includes drafts and the item count."""
+
+    item_count: int
 
 
 class DrillItemPublic(BaseModel):
@@ -310,6 +316,73 @@ async def append_item(
     await db.commit()
     await db.refresh(item)
     return _authored_item(item)
+
+
+@router.get("/manage", response_model=list[ManagedDrillOut])
+async def list_managed_drills(
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_role(UserRole.TEACHER, UserRole.ADMIN)),
+) -> list[ManagedDrillOut]:
+    """List every drill in the caller's tenant, drafts included.
+
+    Ordered newest first and annotated with the number of items so the
+    authoring dashboard can render an accurate summary without N+1 requests.
+    """
+    rows = await db.execute(
+        select(Drill, func.count(DrillItem.id))
+        .outerjoin(DrillItem, DrillItem.drill_id == Drill.id)
+        .where(Drill.tenant_id == current_user.tenant_id)
+        .group_by(Drill.id)
+        .order_by(Drill.created_at.desc(), Drill.id)
+    )
+    return [
+        ManagedDrillOut(
+            id=drill.id,
+            tenant_id=drill.tenant_id,
+            author_id=drill.author_id,
+            curriculum_node_id=drill.curriculum_node_id,
+            title=drill.title,
+            is_published=drill.is_published,
+            created_at=drill.created_at,
+            item_count=item_count,
+        )
+        for drill, item_count in rows.all()
+    ]
+
+
+@router.delete(
+    "/{drill_id}/items/{item_id}", status_code=status.HTTP_204_NO_CONTENT
+)
+async def delete_drill_item(
+    drill_id: UUID,
+    item_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_role(UserRole.TEACHER, UserRole.ADMIN)),
+) -> Response:
+    """Delete one item from a drill owned by the caller's tenant."""
+    drill = await _tenant_drill(
+        db, drill_id, current_user.tenant_id, published_only=False
+    )
+    item = await db.scalar(
+        select(DrillItem).where(
+            DrillItem.id == item_id, DrillItem.drill_id == drill.id
+        )
+    )
+    if item is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Drill item not found"
+        )
+
+    # Mistake cards keep their SM-2 state but lose the link to the removed item
+    # instead of blocking the delete on a foreign-key violation.
+    await db.execute(
+        update(MistakeCard)
+        .where(MistakeCard.source_drill_item_id == item.id)
+        .values(source_drill_item_id=None)
+    )
+    await db.delete(item)
+    await db.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 # ---------------------------------------------------------------------------

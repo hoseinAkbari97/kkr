@@ -6,6 +6,68 @@ rewriting history.
 
 ---
 
+## 2026-12-12 — Phase 5 completion: teacher tools, analytics and ARQ reminders
+
+**Scope:** teacher-facing drill management, cohort-weakness analytics, a
+role-gated frontend, Bale webhook update deduplication, and the daily ARQ
+reminder job. No AI/LLM features and no Telegram integration were added.
+Production deployment remains out of scope.
+
+### Delivered
+
+- `GET /api/v1/drills/manage` returns every tenant drill (drafts included) with
+  `item_count`, ordered `created_at DESC`; declared before the UUID
+  `/drills/{drill_id}` route. `DELETE /api/v1/drills/{drill_id}/items/{item_id}`
+  removes items tenant-scoped and returns `204`.
+- `GET /api/v1/analytics/cohort-weakness` aggregates `mistake_cards` per
+  curriculum node: total and due mistakes, distinct affected students, average
+  ease factor (2 dp), error-tag breakdown, sorted by total mistakes descending.
+  Mounted in `app/main.py`; teacher/admin only and tenant-isolated.
+- `app/workers/arq_worker.py` adds `WorkerSettings` and
+  `send_daily_due_reminders`, a daily 06:00 UTC cron that decrypts each tenant
+  token, targets students with due cards, sends the Persian count message with a
+  `web_app` review button, and uses Redis `SET NX EX 72000` per
+  tenant/user/day. `BaleAPIError` is logged and counted as `failed`.
+- `app/api/webhooks.py` claims `webhook:bale:{tenant_id}:{update_id}` for 24
+  hours when `update_id` is an integer, returning
+  `{"ok": true, "duplicate": true}` without reprocessing. `app/core/redis.py`
+  reuses `app.state.redis`, or opens a short-lived client when the ASGI
+  transport skips lifespan.
+- Frontend: typed API helpers (`getManagedDrills`, `createDrill`, `updateDrill`,
+  `addDrillItem`, `deleteDrillItem`, `getCohortWeakness`), `RequireTeacher`
+  guard, `/teacher/drills` authoring panel, `/teacher/analytics` heatmap and a
+  role-gated bottom-navigation tab.
+- Tests: `backend/tests/test_phase5_teacher_and_worker.py` (5 tests) and three
+  frontend suites (`TeacherRoleGuard`, `TeacherDrills`, `TeacherAnalytics`).
+
+### Decisions and deviations
+
+| Decision | Reason |
+| --- | --- |
+| Redis dependency falls back to a short-lived client | `httpx.ASGITransport` does not run lifespan, so `app.state.redis` is absent in tests; production still reuses the shared pool. |
+| Worker accepts an optional `AsyncSession` and `ctx["redis"]` | The pytest fixtures roll back an outer transaction; a worker-owned session would not see uncommitted rows. ARQ itself calls the task with `ctx` only. |
+| Detach `drill_auto` cards instead of cascading on item delete | Preserves review history while allowing authoring edits. |
+| Analytics issues two grouped queries | One aggregate plus a tag breakdown avoids N+1 while keeping the SQL portable. |
+| Frontend maps 404 from another tenant to the same response as "not found" | Keeps cross-tenant drill/item existence undisclosed. |
+
+### Verification evidence
+
+| Check | Command | Result |
+| --- | --- | --- |
+| Backend tests | `cd backend && .venv/bin/pytest -q` | 57 passed |
+| Phase 5 tests | `cd backend && .venv/bin/pytest tests/test_phase5_teacher_and_worker.py -q` | 5 passed |
+| Type check | `cd frontend && npx tsc --noEmit` | 0 errors, exit 0 |
+| Unit tests | `cd frontend && npm run test` | 7 files, 15 tests passed |
+| Production build | `cd frontend && npm run build` | exit 0 |
+
+### Next steps
+
+1. Production deployment and container images (not started).
+2. Add frontend coverage and the ARQ worker to CI once a workflow is agreed.
+3. Consider code-splitting the frontend bundle (Vite chunk-size warning).
+
+---
+
 ## 2026-12-12 — Phase 4 completion: build fix and Vitest suite
 
 **Scope:** repair the React/TypeScript Mini App scaffold, make the production

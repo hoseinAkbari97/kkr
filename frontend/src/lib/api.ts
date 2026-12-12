@@ -39,6 +39,10 @@ export interface CurriculumNode {
   order_index: number
 }
 
+export interface CurriculumTreeNode extends CurriculumNode {
+  children: CurriculumTreeNode[]
+}
+
 export interface DrillOption {
   id?: string
   key?: string
@@ -78,6 +82,52 @@ export interface Drill {
   is_published: boolean
   created_at: string
   items: DrillItem[]
+}
+
+/** Drill header returned by authoring/catalogue endpoints (no items). */
+export interface DrillSummary {
+  id: UUID
+  tenant_id: UUID
+  author_id: UUID
+  curriculum_node_id: UUID
+  title: string
+  is_published: boolean
+  created_at: string
+}
+
+/** Teacher dashboard row: drafts included plus the item count. */
+export interface ManagedDrill extends DrillSummary {
+  item_count: number
+}
+
+export interface DrillItemPayload {
+  item_type: string
+  prompt_json: Record<string, unknown>
+  solution_json: Record<string, unknown>
+  order_index?: number
+}
+
+export interface CreateDrillPayload {
+  title: string
+  curriculum_node_id: UUID
+  is_published?: boolean
+  items?: DrillItemPayload[]
+}
+
+export interface UpdateDrillPayload {
+  title?: string
+  is_published?: boolean
+  curriculum_node_id?: UUID
+}
+
+export interface CohortWeaknessRow {
+  curriculum_node_id: UUID
+  title_fa: string
+  total_mistakes: number
+  due_mistakes: number
+  affected_students: number
+  avg_ease_factor: number
+  error_tag_breakdown: Record<string, number>
 }
 
 export interface SubmitAnswer {
@@ -137,7 +187,7 @@ export async function authBaleMiniApp(payload: BaleMiniAppPayload): Promise<Toke
 }
 
 /** GET /api/v1/curriculum/tree */
-export async function getCurriculumTree(): Promise<CurriculumNode[]> {
+export async function getCurriculumTree(): Promise<CurriculumTreeNode[]> {
   const res = await fetch(`${BASE}/api/v1/curriculum/tree`, { headers: authHeaders() })
   if (!res.ok) throw new Error('curriculum/tree failed')
   return res.json()
@@ -304,4 +354,72 @@ export async function uploadFileToS3(
   if (!headRes.ok) {
     throw new Error('S3 upload failed')
   }
+}
+
+// ---------------------------------------------------------------------------
+// Teacher authoring & cohort analytics
+// ---------------------------------------------------------------------------
+
+/** GET /api/v1/drills/manage (teacher/admin) */
+export async function getManagedDrills(): Promise<ManagedDrill[]> {
+  const res = await fetch(`${BASE}/api/v1/drills/manage`, { headers: authHeaders() })
+  if (!res.ok) throw new Error('managed drills failed')
+  return res.json()
+}
+
+/** POST /api/v1/drills (teacher/admin) */
+export async function createDrill(payload: CreateDrillPayload): Promise<Drill> {
+  const res = await fetch(`${BASE}/api/v1/drills`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...authHeaders() },
+    body: JSON.stringify(payload),
+  })
+  if (!res.ok) throw new Error('create drill failed')
+  return res.json()
+}
+
+/** PATCH /api/v1/drills/:id (teacher/admin) */
+export async function updateDrill(
+  drillId: string,
+  payload: UpdateDrillPayload
+): Promise<DrillSummary> {
+  const res = await fetch(`${BASE}/api/v1/drills/${drillId}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', ...authHeaders() },
+    body: JSON.stringify(payload),
+  })
+  if (!res.ok) throw new Error('update drill failed')
+  return res.json()
+}
+
+/** POST /api/v1/drills/:id/items (teacher/admin) */
+export async function addDrillItem(
+  drillId: string,
+  payload: DrillItemPayload
+): Promise<DrillItem> {
+  const res = await fetch(`${BASE}/api/v1/drills/${drillId}/items`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...authHeaders() },
+    body: JSON.stringify(payload),
+  })
+  if (!res.ok) throw new Error('add drill item failed')
+  return res.json()
+}
+
+/** DELETE /api/v1/drills/:id/items/:itemId (teacher/admin) */
+export async function deleteDrillItem(drillId: string, itemId: string): Promise<void> {
+  const res = await fetch(`${BASE}/api/v1/drills/${drillId}/items/${itemId}`, {
+    method: 'DELETE',
+    headers: authHeaders(),
+  })
+  if (!res.ok) throw new Error('delete drill item failed')
+}
+
+/** GET /api/v1/analytics/cohort-weakness (teacher/admin) */
+export async function getCohortWeakness(): Promise<CohortWeaknessRow[]> {
+  const res = await fetch(`${BASE}/api/v1/analytics/cohort-weakness`, {
+    headers: authHeaders(),
+  })
+  if (!res.ok) throw new Error('cohort weakness failed')
+  return res.json()
 }

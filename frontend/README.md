@@ -30,6 +30,10 @@ src/
 │   ├── drills/DrillSolver.tsx
 │   ├── home/Home.tsx
 │   ├── review/ReviewQueue.tsx
+│   ├── teacher/
+│   │   ├── RequireTeacher.tsx    # role gate for /teacher/*
+│   │   ├── TeacherDrills.tsx    # authoring, publishing, item builder
+│   │   └── TeacherAnalytics.tsx # RTL cohort-weakness heatmap
 │   └── vault/MistakeVault.tsx
 ├── lib/
 │   ├── api.ts                # typed backend client
@@ -64,6 +68,12 @@ Vitest runs with `jsdom` and `@testing-library/jest-dom` (configured in
   "به دفتر خطا اضافه شد" auto-capture badge.
 - `ReviewQueue` — reveal SM-2 ratings, call `reviewMistake` with the exact card
   ID and rating, advance cards and reach the empty state.
+- `RequireTeacher` — students are redirected from `/teacher/*` to `/drills`;
+  teachers and admins pass.
+- `TeacherDrills` — drill creation, curriculum-node selection, publish toggle
+  and an MCQ item submission with a KaTeX prompt.
+- `TeacherAnalytics` — RTL heatmap rows, severity data attributes, dominant
+  error-tag labels and the empty state.
 
 ```bash
 npm run test

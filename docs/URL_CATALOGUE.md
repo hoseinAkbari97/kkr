@@ -22,7 +22,7 @@ containers reach each other by service name (`postgres`, `redis`, `minio`).
 | PostgreSQL | `postgresql://localhost:5432/konkoor` | `konkoor` / `konkoor` | database `konkoor`, UTC enforced |
 | PostgreSQL (async) | `postgresql+asyncpg://konkoor:konkoor@localhost:5432/konkoor` | same | value of `DATABASE_URL` |
 | Redis (app) | `redis://localhost:6379/0` | none | `REDIS_URL` |
-| Redis (workers) | `redis://localhost:6379/1` | none | `ARQ_REDIS_URL`, reserved for `arq` |
+| Redis (workers) | `redis://localhost:6379/1` | none | `ARQ_REDIS_URL`; ARQ queue plus webhook/reminder idempotency keys |
 | S3 API (MinIO/Silo) | <http://localhost:9000> | `minioadmin` / `minioadmin` | `S3_ENDPOINT_URL` |
 | S3 console | <http://localhost:9001> | `minioadmin` / `minioadmin` | bucket/admin UI |
 | S3 health probe | <http://localhost:9000/minio/health/live> | none | used by the compose healthcheck |
@@ -44,8 +44,12 @@ Started with `uvicorn app.main:app --port 8000` from `backend/`.
 | <http://localhost:8000/api/v1/curriculum/tree> | `GET` | Bearer JWT | full curriculum tree |
 | <http://localhost:8000/api/v1/curriculum/nodes?parent_id=...> | `GET` | Bearer JWT | curriculum nodes under a parent |
 | <http://localhost:8000/api/v1/drills> | `GET` / `POST` | Bearer JWT (authoring: teacher/admin) | list published drills / create a drill |
+| <http://localhost:8000/api/v1/drills/manage> | `GET` | Bearer JWT (teacher/admin) | all tenant drills, drafts included, with item counts |
 | <http://localhost:8000/api/v1/drills/{drill_id}> | `GET` / `PATCH` | Bearer JWT (PATCH: teacher/admin) | published drill detail / update a drill |
+| <http://localhost:8000/api/v1/drills/{drill_id}/items> | `POST` | Bearer JWT (teacher/admin) | append an item to a drill |
+| <http://localhost:8000/api/v1/drills/{drill_id}/items/{item_id}> | `DELETE` | Bearer JWT (teacher/admin) | remove an item from a tenant drill (`204`) |
 | <http://localhost:8000/api/v1/drills/{drill_id}/items/{item_id}/submit> | `POST` | Bearer JWT | grade an answer and auto-capture mistakes |
+| <http://localhost:8000/api/v1/analytics/cohort-weakness> | `GET` | Bearer JWT (teacher/admin) | Mistake Vault aggregation by curriculum node |
 | <http://localhost:8000/api/v1/mistakes> | `GET` / `POST` | Bearer JWT | list / create Mistake Vault cards |
 | <http://localhost:8000/api/v1/mistakes/due?limit=...> | `GET` | Bearer JWT | due review queue |
 | <http://localhost:8000/api/v1/mistakes/{card_id}/review> | `POST` | Bearer JWT | apply an SM-2 quality rating |
@@ -61,6 +65,14 @@ Register each tenant's webhook with Bale as
 `tenants.bale_webhook_secret`. Add new endpoints here (and in the Swagger tags)
 as later phases land.
 
+## Background worker (local)
+
+Started with `make worker` (equivalent to
+`cd backend && .venv/bin/arq app.workers.arq_worker.WorkerSettings`). It reads
+`ARQ_REDIS_URL`, registers `send_daily_due_reminders`, and schedules it daily at
+06:00 UTC. No inbound URL is exposed; the worker calls the Bale Bot API and
+writes idempotency keys to Redis DB 1.
+
 ## Frontend (local)
 
 Started with `cd frontend && npm run dev` (Vite 8). The dev server proxies
@@ -70,6 +82,8 @@ Started with `cd frontend && npm run dev` (Vite 8). The dev server proxies
 | --- | --- | --- |
 | Mini App dev server | <http://localhost:5173/> | Bale Mini App frontend |
 | Tenant entry point | <http://localhost:5173/?tenant=default> | `tenant` query selects the tenant slug |
+| Teacher drills | <http://localhost:5173/teacher/drills> | teacher/admin only; drill authoring |
+| Teacher analytics | <http://localhost:5173/teacher/analytics> | teacher/admin only; cohort weakness heatmap |
 | Web app manifest | <http://localhost:5173/manifest.webmanifest> | `dir: rtl`, `lang: fa`, `display: standalone` |
 | API proxy (dev) | `http://localhost:5173/api/*` → `http://localhost:8000/api/*` | Vite `server.proxy` |
 

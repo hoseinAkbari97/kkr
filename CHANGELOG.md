@@ -9,6 +9,24 @@ the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html
 
 ### Added
 
+- Phase 5 backend: `GET /api/v1/drills/manage` (drafts + item counts),
+  tenant-scoped `DELETE /api/v1/drills/{drill_id}/items/{item_id}`, and
+  `GET /api/v1/analytics/cohort-weakness` with per-node totals, due counts,
+  affected students, average ease factor and an error-tag breakdown.
+- ARQ worker (`app/workers/arq_worker.py`) with a daily 06:00 UTC cron that
+  sends Bale due-review reminders to students, using Redis `SET NX EX`
+  idempotency and per-user failure isolation.
+- Bale webhook `update_id` deduplication with a 24-hour Redis key, returning
+  `{"ok": true, "duplicate": true}` for redelivered updates.
+- Teacher/admin frontend: `/teacher/drills` authoring panel (create, publish
+  toggle, MCQ/true-false/fill-blank/diagram items, KaTeX preview, diagram
+  upload), `/teacher/analytics` RTL heatmap, role guard, and a role-gated bottom
+  navigation tab.
+- Typed frontend API helpers for managed drills, drill CRUD, drill items and
+  cohort weakness.
+- Phase 5 tests: webhook dedup, drill management/tenant isolation, analytics
+  aggregation/role enforcement, reminder send/skip, plus frontend tests for the
+  teacher guard, authoring flow and heatmap.
 - Phase 4 frontend: React 19 + Vite + TypeScript Bale Mini App with
   authentication, drill solving, SM-2 review queue, Mistake Vault, RTL/KaTeX
   math rendering and a standalone web app manifest.

@@ -4,12 +4,14 @@ Multi-tenant educational platform for Konkoor (Iranian university entrance exam)
 preparation: curriculum-aligned drills, a "Mistake Vault" of wrong answers, and
 spaced-repetition review, delivered primarily through the Bale messenger.
 
-> **Status: Phase 4 complete.** The repository contains the monorepo scaffold,
+> **Status: Phase 5 complete.** The repository contains the monorepo scaffold,
 > local infrastructure, the full database schema, the Bale gateway
-> (credentials, webhook, Mini App login), the learning engines (SM-2 scheduler,
-> Mistake Vault with review logging, S3 pre-signed uploads, and active-recall
-> drills with answer grading and auto-capture), and the React/Vite Mini App
-> frontend with its Vitest suite. Background ARQ jobs remain out of scope.
+> (credentials, webhook with update deduplication, Mini App login), the learning
+> engines (SM-2 scheduler, Mistake Vault with review logging, S3 pre-signed
+> uploads, and active-recall drills with answer grading and auto-capture), the
+> React/Vite Mini App frontend with its Vitest suite, and the teacher tooling:
+> cohort-weakness analytics, a drill-authoring panel, and an ARQ worker that
+> sends daily Bale review reminders.
 
 ---
 
@@ -20,7 +22,7 @@ spaced-repetition review, delivered primarily through the Bale messenger.
 | API | FastAPI + Uvicorn (ASGI) |
 | Database | PostgreSQL 16 (`asyncpg`, SQLAlchemy 2.0 async ORM) |
 | Migrations | Alembic |
-| Cache / queue broker | Redis 7 (`arq` worker URL reserved) |
+| Cache / queue broker | Redis 7 (`arq` worker + webhook/reminder idempotency) |
 | Object storage | S3-compatible (MinIO/Silo) via `boto3` |
 | Config | `pydantic-settings` (`.env`) |
 | Security | `cryptography` (Fernet) + `PyJWT` (HS256 access tokens) |
@@ -178,6 +180,29 @@ Use `backend/scripts/configure_tenant_bot.py` to set them.
 - **Curriculum** (`/api/v1/curriculum/nodes` and `/tree`): read-only access to
   the shared syllabus.
 
+## Teacher tools and background jobs
+
+- **Drill authoring** (`/teacher/drills`): teachers and admins get a form to
+  create drills, pick a curriculum node, publish/unpublish, and append items
+  (`mcq`, `true_false_trap`, `fill_blank`, `diagram_label`) with a live KaTeX
+  preview and optional diagram upload. The full catalogue, drafts included, is
+  served by `GET /api/v1/drills/manage`; items can be removed with
+  `DELETE /api/v1/drills/{drill_id}/items/{item_id}`.
+- **Cohort weakness** (`/teacher/analytics`): `GET
+  /api/v1/analytics/cohort-weakness` groups the tenant's Mistake Vault cards by
+  curriculum node and returns total/due mistakes, affected students, average
+  ease factor and an error-tag breakdown. The UI renders an RTL heatmap with
+  severity colours. Both surfaces are teacher/admin-only and tenant-isolated.
+- **Daily reminders** (`app/workers/arq_worker.py`): an ARQ cron job runs daily
+  at 06:00 UTC. For every active tenant with a bot token, it messages each
+  student who has due review cards with a Persian count and an inline button to
+  the Mini App review queue. Duplicate deliveries are prevented with Redis
+  `SET NX EX` keys; a blocked user is logged and skipped.
+- **Webhook deduplication**: when a Bale update carries an integer `update_id`,
+  the webhook claims `webhook:bale:{tenant_id}:{update_id}` in Redis for 24
+  hours. A redelivered update returns `{"ok": true, "duplicate": true}` without
+  creating users or sending messages again.
+
 See [`docs/URL_CATALOGUE.md`](docs/URL_CATALOGUE.md) for every path and
 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the scheduling rules.
 
@@ -199,6 +224,7 @@ All backend commands are run from `backend/` with the virtualenv active (or via
 | Configure a tenant's bot | `cd backend && python scripts/configure_tenant_bot.py --tenant-slug default --bot-token ...` |
 | Run tests | `make test` |
 | Run dev server | `make dev` |
+| Run the ARQ reminder worker | `make worker` |
 | Health check | `make health` |
 | Frontend dev server | `cd frontend && npm run dev` |
 | Frontend unit tests | `cd frontend && npm run test` |
@@ -215,7 +241,7 @@ is the source of truth for names. Settings are loaded by
 | --- | --- | --- |
 | `DATABASE_URL` | asyncpg URL for app, Alembic and tests | `postgresql+asyncpg://konkoor:konkoor@localhost:5432/konkoor` |
 | `REDIS_URL` | cache / general Redis DB | `redis://localhost:6379/0` |
-| `ARQ_REDIS_URL` | background worker queue DB (Phase 2+) | `redis://localhost:6379/1` |
+| `ARQ_REDIS_URL` | background worker queue DB (also used by webhook/reminder idempotency) | `redis://localhost:6379/1` |
 | `S3_ENDPOINT_URL` | S3 API used by the backend | `http://localhost:9000` |
 | `S3_PUBLIC_ENDPOINT_URL` | base URL used for browser-facing media links | `http://localhost:9000` |
 | `S3_BUCKET_NAME` | media bucket, created by `minio-init` (`S3_BUCKET` still accepted) | `konkoor-media` |
@@ -314,4 +340,6 @@ behind — but the schema must already exist (`alembic upgrade head`).
 - **Phase 2 — done:** encrypted bot tokens, Bale API client, multi-tenant webhook ingestion, Mini App `initData` authentication and JWT dependencies.
 - **Phase 3 — done:** SM-2 engine, Mistake Vault and reviews, S3 pre-signed uploads, drill authoring/submission with auto-capture.
 - **Phase 4 — done:** React/Vite/TypeScript Mini App (auth, drills, review queue, Mistake Vault), KaTeX rendering, web manifest, Vitest/Testing Library suite.
-- **Phase 5 — not started:** background ARQ jobs and production deployment remain out of scope.
+- **Phase 5 — done:** teacher drill management, cohort-weakness analytics,
+  role-gated teacher UI, webhook update deduplication and the ARQ daily Bale
+  reminder worker. Production deployment remains out of scope.
