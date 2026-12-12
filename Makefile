@@ -8,7 +8,7 @@ BIN  := $(CURDIR)/$(VENV)/bin
 PORT ?= 8000
 
 .DEFAULT_GOAL := help
-.PHONY: help env up down restart logs ps migrate downgrade revision check seed test dev health install clean
+.PHONY: help env up down restart logs ps migrate downgrade revision check seed test dev health install clean frontend-install frontend-dev frontend-test frontend-build
 
 help: ## Show this help
 	@grep -hE '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) \
@@ -60,6 +60,18 @@ dev: ## Run the API with autoreload on PORT (default 8000)
 health: ## Check the running API
 	@curl -fsS "http://localhost:$(PORT)/health" || \
 		(echo "\nAPI not reachable on port $(PORT) - is 'make dev' running?" && exit 1)
+
+frontend-install: ## Install frontend dependencies
+	cd frontend && npm install
+
+frontend-dev: ## Run the Vite Mini App dev server (default :5173)
+	cd frontend && npm run dev
+
+frontend-test: ## Run the frontend Vitest suite
+	cd frontend && npm run test
+
+frontend-build: ## Type-check and build the production frontend bundle
+	cd frontend && npm run build
 
 clean: ## Remove Python caches
 	find backend -type d -name __pycache__ -prune -exec rm -rf {} +

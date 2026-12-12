@@ -1,6 +1,6 @@
-import type { UUID } from 'react-router-dom'
-
 const BASE = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000'
+
+export type UUID = string
 
 function authHeaders(): HeadersInit {
   const token = sessionStorage.getItem('token')
@@ -12,11 +12,23 @@ export interface BaleMiniAppPayload {
   initData: string
 }
 
-export interface MeResponse {
-  id: number
-  tenant_id: string
+export interface UserOut {
+  id: UUID
+  tenant_id: UUID
+  bale_user_id: number | null
   full_name: string
   role: string
+}
+
+export interface TokenResponse {
+  access_token: string
+  token_type: 'bearer'
+  user: UserOut
+}
+
+export interface MeResponse {
+  user: UserOut
+  tenant_slug: string
 }
 
 export interface CurriculumNode {
@@ -27,11 +39,33 @@ export interface CurriculumNode {
   order_index: number
 }
 
+export interface DrillOption {
+  id?: string
+  key?: string
+  label?: string
+  text?: string
+}
+
+export interface DrillPromptJson {
+  text?: string
+  options?: DrillOption[]
+  choices?: DrillOption[]
+  [key: string]: unknown
+}
+
+export interface DrillSolution {
+  explanation?: string
+  correct_option?: string
+  is_true?: boolean
+  accepted_answers?: string[]
+  [key: string]: unknown
+}
+
 export interface DrillItem {
   id: UUID
   item_type: string
-  prompt_json: any
-  solution_json: any
+  prompt_json: DrillPromptJson
+  solution_json?: DrillSolution
   order_index: number
 }
 
@@ -47,13 +81,13 @@ export interface Drill {
 }
 
 export interface SubmitAnswer {
-  answer: any
+  answer: unknown
   error_tag: string | null
 }
 
 export interface SubmitResponse {
   is_correct: boolean
-  solution: any
+  solution: DrillSolution
   mistake_card_id: UUID | null
 }
 
@@ -76,11 +110,9 @@ export interface MistakeCard {
   created_at: string
 }
 
-export interface DueMistake {
-  id: UUID
-  error_tag: string
-  next_review_at: string | null
-  image_url: string | null
+export interface DueMistakes {
+  items: MistakeCard[]
+  total: number
 }
 
 /** GET /api/v1/auth/me */
@@ -91,11 +123,14 @@ export async function getMe(): Promise<MeResponse> {
 }
 
 /** POST /api/v1/auth/bale-miniapp */
-export async function authBaleMiniApp(payload: BaleMiniAppPayload): Promise<MeResponse> {
+export async function authBaleMiniApp(payload: BaleMiniAppPayload): Promise<TokenResponse> {
   const res = await fetch(`${BASE}/api/v1/auth/bale-miniapp`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
+    body: JSON.stringify({
+      tenant_slug: payload.tenantSlug,
+      init_data: payload.initData,
+    }),
   })
   if (!res.ok) throw new Error('bale-miniapp failed')
   return res.json()
@@ -110,7 +145,9 @@ export async function getCurriculumTree(): Promise<CurriculumNode[]> {
 
 /** GET /api/v1/curriculum/nodes?parent_id=... */
 export async function getCurriculumNodes(parentId?: string): Promise<CurriculumNode[]> {
-  const url = parentId ? `${BASE}/api/v1/curriculum/nodes?parent_id=${parentId}` : `${BASE}/api/v1/curriculum/nodes`
+  const url = parentId
+    ? `${BASE}/api/v1/curriculum/nodes?parent_id=${parentId}`
+    : `${BASE}/api/v1/curriculum/nodes`
   const res = await fetch(url, { headers: authHeaders() })
   if (!res.ok) throw new Error('curriculum/nodes failed')
   return res.json()
@@ -118,7 +155,9 @@ export async function getCurriculumNodes(parentId?: string): Promise<CurriculumN
 
 /** GET /api/v1/drills?curriculum_node_id=... */
 export async function getDrills(curriculumNodeId?: string): Promise<Drill[]> {
-  const url = curriculumNodeId ? `${BASE}/api/v1/drills?curriculum_node_id=${curriculumNodeId}` : `${BASE}/api/v1/drills`
+  const url = curriculumNodeId
+    ? `${BASE}/api/v1/drills?curriculum_node_id=${curriculumNodeId}`
+    : `${BASE}/api/v1/drills`
   const res = await fetch(url, { headers: authHeaders() })
   if (!res.ok) throw new Error('drills failed')
   return res.json()
@@ -177,7 +216,7 @@ export async function getMistakes(params?: MistakeListParams): Promise<MistakeLi
 }
 
 /** GET /api/v1/mistakes/due?limit=... */
-export async function getDueMistakes(limit?: number): Promise<MistakeCard[]> {
+export async function getDueMistakes(limit?: number): Promise<DueMistakes> {
   const url = limit
     ? `${BASE}/api/v1/mistakes/due?limit=${limit}`
     : `${BASE}/api/v1/mistakes/due`
@@ -216,13 +255,13 @@ export async function reviewMistake(cardId: string, qualityRating: number): Prom
 }
 
 /** DELETE /api/v1/mistakes/{cardId} */
-export async function deleteMistake(cardId: string): Promise<{ ok: boolean }> {
+export async function deleteMistake(cardId: string): Promise<{ ok: true }> {
   const res = await fetch(`${BASE}/api/v1/mistakes/${cardId}`, {
     method: 'DELETE',
     headers: authHeaders(),
   })
   if (!res.ok) throw new Error('delete mistake failed')
-  return res.json()
+  return { ok: true }
 }
 
 /** Pre-signed upload: GET /api/v1/media/presign-upload */
@@ -249,7 +288,11 @@ export async function presignUpload(payload: PresignUploadRequest): Promise<Pres
 }
 
 /** Direct upload: PUT to the pre-signed URL */
-export async function uploadFileToS3(uploadUrl: string, file: File, contentType: string): Promise<void> {
+export async function uploadFileToS3(
+  uploadUrl: string,
+  file: File,
+  contentType: string
+): Promise<void> {
   await fetch(uploadUrl, {
     method: 'PUT',
     headers: {

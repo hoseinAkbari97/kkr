@@ -4,6 +4,20 @@
  * (e.g. running outside Bale in a regular browser for development).
  */
 
+export interface BaleWebApp {
+  initData?: string
+  ready?: () => void
+  expand?: () => void
+}
+
+declare global {
+  interface Window {
+    Bale?: {
+      WebApp?: BaleWebApp
+    }
+  }
+}
+
 export function getTenantSlugFromUrl(): string {
   try {
     const search = window.location.search || ''
@@ -20,8 +34,7 @@ export function getTenantSlugFromUrl(): string {
  */
 export function getBaleInitData(): string | null {
   try {
-    const webApp = (window as any).Bale?.WebApp
-    return webApp?.initData ?? null
+    return window.Bale?.WebApp?.initData ?? null
   } catch {
     return null
   }
@@ -33,7 +46,7 @@ export function getBaleInitData(): string | null {
  */
 export function initBaleWebApp(): void {
   try {
-    const webApp = (window as any).Bale?.WebApp
+    const webApp = window.Bale?.WebApp
     if (webApp?.ready) webApp.ready()
     if (webApp?.expand) webApp.expand()
   } catch {
@@ -46,7 +59,7 @@ export function initBaleWebApp(): void {
  */
 export function isBaleEnvironment(): boolean {
   try {
-    return !!(window?.Bale?.WebApp)
+    return !!window.Bale?.WebApp
   } catch {
     return false
   }

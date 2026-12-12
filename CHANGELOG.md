@@ -7,6 +7,25 @@ the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html
 
 ## [Unreleased]
 
+### Added
+
+- Phase 4 frontend: React 19 + Vite + TypeScript Bale Mini App with
+  authentication, drill solving, SM-2 review queue, Mistake Vault, RTL/KaTeX
+  math rendering and a standalone web app manifest.
+- Vitest + Testing Library suite (`jsdom`) covering `MathText`, `AuthContext`,
+  `DrillSolver` and `ReviewQueue`; `npm run test` runs the suite.
+- `katex` runtime dependency and Tailwind v4 PostCSS setup
+  (`@tailwindcss/postcss`).
+
+### Fixed
+
+- Frontend TypeScript build: typed API responses aligned with the FastAPI
+  schemas, `useAuthContext` export, missing React hook imports, `window.Bale`
+  typing, and the optional `drillId` route prop.
+- Auth now stores the JWT returned by Bale login (not a user id) and validates
+  stored tokens via `GET /api/v1/auth/me`; a dev fallback login screen is shown
+  outside Bale when no token exists.
+
 ## [0.2.0] - 2026-12-09
 
 Phase 2: multi-tenant Bale gateway and Mini App authentication. Drill and

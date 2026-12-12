@@ -1,9 +1,10 @@
 # Architecture
 
-Phases 1–2 establish the foundations and the Bale gateway: configuration, an
-async database layer, the complete schema, reference data, health reporting,
-encrypted per-tenant bot credentials, webhook ingestion and Mini App
-authentication. Drill and Mistake Vault business logic arrives later.
+Phases 1–4 establish the foundations, the Bale gateway and the student-facing
+Mini App: configuration, an async database layer, the complete schema, reference
+data, health reporting, encrypted per-tenant bot credentials, webhook ingestion,
+Mini App authentication, the learning engines and the React/Vite frontend.
+Background ARQ jobs remain out of scope.
 
 ## Layering
 
@@ -27,6 +28,15 @@ alembic/                async migration environment
 scripts/seed.py         idempotent reference data
 scripts/configure_tenant_bot.py  bot credentials CLI
 tests/                  integration tests against the docker compose stack
+
+frontend/src/
+  main.tsx              router, AuthProvider, RTL layout
+  lib/api.ts            typed backend client (JWT in sessionStorage)
+  lib/bale.ts           safe Bale WebApp SDK wrapper
+  context/AuthContext   initData -> JWT, stored-token validation, dev fallback
+  components/MathText   inline/display KaTeX inside LTR containers
+  features/*            drills, review queue, Mistake Vault, home
+  __tests__/            Vitest + Testing Library suites
 ```
 
 Rules of thumb:

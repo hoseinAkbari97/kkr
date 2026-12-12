@@ -1,0 +1,21 @@
+{
+  "name": "کونکور — دستیار آمادگی کنکور",
+  "short_name": "کونکور",
+  "description": "تمرین فعال، دفتر خطا و مرور فاصله‌دار برای آمادگی کنکور",
+  "lang": "fa",
+  "dir": "rtl",
+  "start_url": "/?tenant=default",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#ffffff",
+  "theme_color": "#2563eb",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

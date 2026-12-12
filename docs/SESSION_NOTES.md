@@ -6,7 +6,69 @@ rewriting history.
 
 ---
 
-## 2026-12-09 — Phase 2: Bale gateway and Mini App authentication
+## 2026-12-12 — Phase 4 completion: build fix and Vitest suite
+
+**Scope:** repair the React/TypeScript Mini App scaffold, make the production
+bundle build cleanly, add the PWA manifest, and implement the required Vitest
+suite. No Phase 5 features (background ARQ jobs, deployment) were started.
+
+### Delivered
+
+- Fixed all TypeScript diagnostics (`tsc -b` initially reported 22): missing
+  React hook imports, the `useAuthContext` export, typed API responses,
+  `window.Bale` global typing, unused imports, and the optional `drillId` route
+  prop.
+- Rebuilt the frontend data layer around the actual backend contracts:
+  `authBaleMiniApp` sends snake_case `tenant_slug` / `init_data` and returns
+  `{access_token, token_type, user}`; `getMe` returns
+  `{user, tenant_slug}`; due mistakes return `{items, total}`.
+- Auth now exchanges Bale `initData` for a JWT, stores the **JWT** (not a user
+  id) in `sessionStorage`, validates stored tokens via `/auth/me`, and renders a
+  dev fallback login screen when Bale is absent and no token exists.
+- `MathText` escapes prose, renders inline `$...$` and display `$$...$$` KaTeX
+  inside `dir="ltr"` wrappers, and keeps surrounding Persian prose RTL.
+- `DrillSolver` loads a drill, renders MCQ / True-False / fill-blank items,
+  submits answers, displays the server `solution.explanation`, and shows the
+  Mistake Vault badge when `mistake_card_id` is returned.
+- `ReviewQueue` reveals SM-2 rating buttons, calls `reviewMistake(cardId,
+  rating)`, advances through due cards and shows an empty state after the last
+  card.
+- Added `public/manifest.webmanifest` (`dir: "rtl"`, `lang: "fa"`,
+  `display: "standalone"`) and linked it from `index.html`.
+- Tailwind v4 PostCSS setup (`@tailwindcss/postcss`, `@import "tailwindcss"`)
+  and the missing `katex` runtime dependency.
+- Vitest configured with `jsdom` + `@testing-library/jest-dom`; `npm run test`
+  now runs the suite. Root `tsconfig.json` extends the app config so
+  `npx tsc --noEmit` performs a real check instead of skipping project
+  references.
+
+### Decisions and deviations
+
+| Decision | Reason |
+| --- | --- |
+| Align frontend types with the FastAPI schemas rather than changing the backend | The backend already had tests for these response shapes; the scaffold had guessed wrong. |
+| `AuthProvider` renders the dev login screen when unauthenticated | Matches the required fallback behaviour and keeps feature components simple. |
+| Keep `useAuth` as an alias of `useAuthContext` | Preserves the older scaffold import while components use the clearer name. |
+| Use `vitest.config.ts` separate from `vite.config.ts` | Keeps test-only settings out of the production Vite config. |
+| Upgrade PostCSS to the Tailwind v4 plugin | `tailwindcss` is no longer a PostCSS plugin in v4; the previous config produced no usable styles. |
+
+### Verification evidence
+
+| Check | Command | Result |
+| --- | --- | --- |
+| Type check | `cd frontend && npx tsc --noEmit` | 0 errors, exit 0 |
+| Production build | `cd frontend && npm run build` | `tsc -b` clean, Vite bundle built, exit 0 |
+| Unit tests | `cd frontend && npm run test` | 4 files, 8 tests passed |
+| Manifest | `public/manifest.webmanifest` + `index.html` link | present with `rtl` / `fa` / `standalone` |
+
+### Next steps
+
+1. Phase 5: background ARQ jobs and production deployment (not started).
+2. Consider code-splitting the ~533 kB frontend bundle (Vite chunk-size warning).
+3. Add frontend coverage to CI once a workflow is agreed.
+
+---
+
 
 **Scope:** encrypted bot-token handling, Bale Bot API client, multi-tenant
 webhook ingestion, Mini App `initData` HMAC-SHA256 authentication, JWT

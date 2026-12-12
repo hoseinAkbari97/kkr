@@ -1,21 +1,39 @@
 import { createRoot } from 'react-dom/client'
-import { BrowserRouter as Router, Route, Routes, useLocation } from 'react-router-dom'
+import {
+  BrowserRouter as Router,
+  Route,
+  Routes,
+  Outlet,
+} from 'react-router-dom'
 import { AuthProvider } from './context/AuthContext'
 import { BottomNav } from './components/BottomNav'
-
+import { Home } from './features/home/Home'
 import { DrillSolver } from './features/drills/DrillSolver'
 import { ReviewQueue } from './features/review/ReviewQueue'
 import { MistakeVault } from './features/vault/MistakeVault'
+import 'katex/dist/katex.min.css'
+import './index.css'
+
+function AppLayout() {
+  return (
+    <div className="min-h-screen pb-20" dir="rtl">
+      <Outlet />
+      <BottomNav />
+    </div>
+  )
+}
 
 createRoot(document.getElementById('root') as HTMLElement).render(
   <Router>
     <AuthProvider>
       <Routes>
-        <Route path="/" element={<BottomNav />} />
-        <Route path="/drills" element={<DrillSolver />} />
-        <Route path="/drills/:drillId" element={<DrillSolver />} />
-        <Route path="/review" element={<ReviewQueue />} />
-        <Route path="/vault" element={<MistakeVault />} />
+        <Route element={<AppLayout />}>
+          <Route path="/" element={<Home />} />
+          <Route path="/drills" element={<DrillSolver />} />
+          <Route path="/drills/:drillId" element={<DrillSolver />} />
+          <Route path="/review" element={<ReviewQueue />} />
+          <Route path="/vault" element={<MistakeVault />} />
+        </Route>
       </Routes>
     </AuthProvider>
   </Router>

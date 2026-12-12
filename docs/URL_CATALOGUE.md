@@ -41,6 +41,16 @@ Started with `uvicorn app.main:app --port 8000` from `backend/`.
 | <http://localhost:8000/health> | `GET` | none | readiness: checks Postgres and Redis, `200` when both are ok, `503` otherwise |
 | <http://localhost:8000/api/v1/auth/bale-miniapp> | `POST` | none (verified `initData`) | exchange Bale Mini App `initData` for a JWT |
 | <http://localhost:8000/api/v1/auth/me> | `GET` | Bearer JWT | current user and tenant slug |
+| <http://localhost:8000/api/v1/curriculum/tree> | `GET` | Bearer JWT | full curriculum tree |
+| <http://localhost:8000/api/v1/curriculum/nodes?parent_id=...> | `GET` | Bearer JWT | curriculum nodes under a parent |
+| <http://localhost:8000/api/v1/drills> | `GET` / `POST` | Bearer JWT (authoring: teacher/admin) | list published drills / create a drill |
+| <http://localhost:8000/api/v1/drills/{drill_id}> | `GET` / `PATCH` | Bearer JWT (PATCH: teacher/admin) | published drill detail / update a drill |
+| <http://localhost:8000/api/v1/drills/{drill_id}/items/{item_id}/submit> | `POST` | Bearer JWT | grade an answer and auto-capture mistakes |
+| <http://localhost:8000/api/v1/mistakes> | `GET` / `POST` | Bearer JWT | list / create Mistake Vault cards |
+| <http://localhost:8000/api/v1/mistakes/due?limit=...> | `GET` | Bearer JWT | due review queue |
+| <http://localhost:8000/api/v1/mistakes/{card_id}/review> | `POST` | Bearer JWT | apply an SM-2 quality rating |
+| <http://localhost:8000/api/v1/mistakes/{card_id}> | `DELETE` | Bearer JWT | delete a Mistake Vault card |
+| <http://localhost:8000/api/v1/media/presign-upload> | `POST` | Bearer JWT | S3 pre-signed upload URL |
 | <http://localhost:8000/webhooks/bale/{tenant_id}> | `POST` | tenant webhook secret | inbound Bale updates; `/start` onboarding |
 | <http://localhost:8000/docs> | `GET` | none | Swagger UI (FastAPI) |
 | <http://localhost:8000/redoc> | `GET` | none | ReDoc |
@@ -51,13 +61,26 @@ Register each tenant's webhook with Bale as
 `tenants.bale_webhook_secret`. Add new endpoints here (and in the Swagger tags)
 as later phases land.
 
+## Frontend (local)
+
+Started with `cd frontend && npm run dev` (Vite 8). The dev server proxies
+`/api` to `http://localhost:8000`; production uses `VITE_API_BASE_URL`.
+
+| Resource | URL | Notes |
+| --- | --- | --- |
+| Mini App dev server | <http://localhost:5173/> | Bale Mini App frontend |
+| Tenant entry point | <http://localhost:5173/?tenant=default> | `tenant` query selects the tenant slug |
+| Web app manifest | <http://localhost:5173/manifest.webmanifest> | `dir: rtl`, `lang: fa`, `display: standalone` |
+| API proxy (dev) | `http://localhost:5173/api/*` → `http://localhost:8000/api/*` | Vite `server.proxy` |
+
 ## Third-party services
 
 | Service | URL | Used for |
 | --- | --- | --- |
-| Bale Bot API | `https://tapi.bale.ai` (`BALE_API_BASE_URL`) | bot messages and webhook registration — Phase 2, unused today |
+| Bale Bot API | `https://tapi.bale.ai` (`BALE_API_BASE_URL`) | bot messages and webhook registration |
 | Bale webhook (per tenant) | `https://<public-host>/webhooks/bale/<tenant_id>` | inbound updates; secret via `X-Bale-Bot-Api-Secret-Token` |
-| Bale Mini App (planned frontend) | `https://<mini-app-host>/?tenant=<tenant_slug>` | `MINI_APP_BASE_URL`; button target in the `/start` reply |
+| Bale Mini App (local) | `http://localhost:5173/?tenant=<tenant_slug>` | `MINI_APP_BASE_URL` in production; button target in the `/start` reply |
+| npm registry | <https://registry.npmjs.org/> | frontend dependencies (`package-lock.json`) |
 | PyPI | <https://pypi.org/> | Python dependencies (`uv.lock`) |
 | Docker Hub | <https://hub.docker.com/> | `postgres:16-alpine`, `redis:7-alpine`, `pgsty/silo`, `pgsty/mc` |
 | FastAPI docs | <https://fastapi.tiangolo.com/> | framework documentation |
@@ -70,6 +93,6 @@ No deployment environment exists yet. When one is created, record it here:
 
 | Environment | API base URL | Frontend URL |
 | --- | --- | --- |
-| Local | `http://localhost:8000` | `http://localhost:3000` (Phase 4, not built) |
+| Local | `http://localhost:8000` | `http://localhost:5173` |
 | Staging | *TBD* | *TBD* |
 | Production | *TBD* | *TBD* |

@@ -4,12 +4,12 @@ Multi-tenant educational platform for Konkoor (Iranian university entrance exam)
 preparation: curriculum-aligned drills, a "Mistake Vault" of wrong answers, and
 spaced-repetition review, delivered primarily through the Bale messenger.
 
-> **Status: Phase 3 complete.** The repository contains the monorepo scaffold,
+> **Status: Phase 4 complete.** The repository contains the monorepo scaffold,
 > local infrastructure, the full database schema, the Bale gateway
-> (credentials, webhook, Mini App login), and the learning engines: a
-> deterministic SM-2 scheduler, the Mistake Vault with review logging, S3
-> pre-signed uploads, and active-recall drills with answer grading and
-> auto-capture. Background ARQ jobs and the frontend UI are still out of scope.
+> (credentials, webhook, Mini App login), the learning engines (SM-2 scheduler,
+> Mistake Vault with review logging, S3 pre-signed uploads, and active-recall
+> drills with answer grading and auto-capture), and the React/Vite Mini App
+> frontend with its Vitest suite. Background ARQ jobs remain out of scope.
 
 ---
 
@@ -61,7 +61,7 @@ spaced-repetition review, delivered primarily through the Bale messenger.
 │   ├── tests/                  # Schema + health integration tests
 │   ├── pyproject.toml
 │   └── uv.lock
-├── frontend/                   # Placeholder for the Phase 4 frontend
+├── frontend/                   # React + Vite + TypeScript Mini App
 └── docs/
     ├── ARCHITECTURE.md
     ├── URL_CATALOGUE.md
@@ -113,6 +113,25 @@ curl -fsS http://localhost:8000/health
 ```
 
 Interactive API docs: <http://localhost:8000/docs>.
+
+## Frontend (Bale Mini App)
+
+The React 19 + Vite + TypeScript app lives in `frontend/`. It is RTL/Persian,
+renders LaTeX with KaTeX, and includes a standalone web app manifest.
+
+```bash
+cd frontend
+npm install
+npm run dev      # http://localhost:5173/?tenant=default
+npm run test     # Vitest + Testing Library in jsdom
+npm run build    # tsc -b + Vite production bundle
+```
+
+`src/lib/api.ts` uses `VITE_API_BASE_URL` when set, otherwise
+`http://localhost:8000`. In development Vite proxies `/api` to the local
+backend. When the app is opened inside Bale, the `initData` string is exchanged
+for a JWT and stored in `sessionStorage`; outside Bale, an explicit local dev
+login screen is shown.
 
 ## Authentication
 
@@ -181,6 +200,9 @@ All backend commands are run from `backend/` with the virtualenv active (or via
 | Run tests | `make test` |
 | Run dev server | `make dev` |
 | Health check | `make health` |
+| Frontend dev server | `cd frontend && npm run dev` |
+| Frontend unit tests | `cd frontend && npm run test` |
+| Frontend production build | `cd frontend && npm run build` |
 
 ## Configuration
 
@@ -243,13 +265,21 @@ See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the full column-level sch
 ```bash
 cd backend
 pytest            # requires the compose stack to be running and migrated
+
+cd ../frontend
+npm run test      # Vitest + Testing Library (jsdom), no backend required
 ```
 
-Coverage (52 tests): schema constraints and cascades, `/health`, the Bale
+Coverage (52 backend tests): schema constraints and cascades, `/health`, the Bale
 gateway (Fernet, `initData`, Mini App login, webhook secrets), the SM-2 engine
 (ratings 0–5, ease floor, interval progression, lapse reset), a live S3
 pre-signed upload/download round-trip, tenant/role isolation, solution leakage,
 answer grading, Mistake Vault due queue/review logs and auto-capture/reset.
+
+The frontend suite covers the `MathText` LaTeX/RTL renderer, `initData` → JWT
+authentication and the dev fallback screen, drill submission with solution and
+Mistake Vault auto-capture feedback, and the SM-2 review queue advancing through
+due cards to the empty state.
 
 Tests use a per-test transaction with savepoint rollback, so they leave no rows
 behind — but the schema must already exist (`alembic upgrade head`).
@@ -283,4 +313,5 @@ behind — but the schema must already exist (`alembic upgrade head`).
 - **Phase 1 — done:** monorepo, infrastructure, schema, migrations, seed, health checks.
 - **Phase 2 — done:** encrypted bot tokens, Bale API client, multi-tenant webhook ingestion, Mini App `initData` authentication and JWT dependencies.
 - **Phase 3 — done:** SM-2 engine, Mistake Vault and reviews, S3 pre-signed uploads, drill authoring/submission with auto-capture.
-- **Phase 4 — not yet started:** web frontend in `frontend/`; ARQ background jobs remain out of scope.
+- **Phase 4 — done:** React/Vite/TypeScript Mini App (auth, drills, review queue, Mistake Vault), KaTeX rendering, web manifest, Vitest/Testing Library suite.
+- **Phase 5 — not started:** background ARQ jobs and production deployment remain out of scope.
